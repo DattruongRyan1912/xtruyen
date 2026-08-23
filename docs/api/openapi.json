@@ -1,0 +1,60 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "XTruyen API",
+    "version": "0.2.0",
+    "description": "Public and private product contract for the synthetic XTruyen implementation."
+  },
+  "servers": [{ "url": "http://localhost:8080" }],
+  "tags": [{ "name": "catalog" }, { "name": "reader" }, { "name": "auth" }, { "name": "engagement" }, { "name": "account" }, { "name": "admin" }],
+  "paths": {
+    "/healthz": { "get": { "tags": ["catalog"], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/home": { "get": { "tags": ["catalog"], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/stories": { "get": { "tags": ["catalog"], "parameters": [{ "$ref": "#/components/parameters/Page" }, { "$ref": "#/components/parameters/PageSize" }, { "$ref": "#/components/parameters/Sort" }], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/search": { "get": { "tags": ["catalog"], "parameters": [{ "name": "q", "in": "query", "required": true, "schema": { "type": "string", "minLength": 2 } }], "responses": { "200": { "$ref": "#/components/responses/Json" }, "400": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/stories/{slug}": { "get": { "tags": ["catalog"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "responses": { "200": { "$ref": "#/components/responses/Json" }, "404": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/stories/{slug}/chapters": { "get": { "tags": ["reader"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/stories/{slug}/chapters/{chapterSlug}": { "get": { "tags": ["reader"], "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/audio": { "get": { "tags": ["reader"], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/audio/{slug}/{chapterSlug}/stream": { "get": { "tags": ["reader"], "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }, { "name": "Range", "in": "header", "schema": { "type": "string", "example": "bytes=0-1023" } }], "responses": { "200": { "description": "Synthetic WAV stream", "content": { "audio/wav": {} } }, "206": { "description": "Partial synthetic WAV stream", "content": { "audio/wav": {} } } } } },
+    "/v1/auth/csrf": { "get": { "tags": ["auth"], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/auth/register": { "post": { "tags": ["auth"], "requestBody": { "$ref": "#/components/requestBodies/Credentials" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "400": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/auth/login": { "post": { "tags": ["auth"], "requestBody": { "$ref": "#/components/requestBodies/Credentials" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "401": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/auth/logout": { "post": { "tags": ["auth"], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/auth/me": { "get": { "tags": ["auth"], "responses": { "200": { "$ref": "#/components/responses/Json" }, "401": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/auth/forgot-password": { "post": { "tags": ["auth"], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/auth/reset-password": { "post": { "tags": ["auth"], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/progress": { "get": { "tags": ["engagement"], "responses": { "200": { "$ref": "#/components/responses/Json" } } }, "post": { "tags": ["engagement"], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/bookmarks": { "get": { "tags": ["account"], "responses": { "200": { "$ref": "#/components/responses/Json" }, "401": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/bookmarks/{slug}": { "post": { "tags": ["engagement"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "responses": { "200": { "$ref": "#/components/responses/Json" } } }, "delete": { "tags": ["engagement"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/account/preferences": { "get": { "tags": ["account"], "responses": { "200": { "$ref": "#/components/responses/Json" }, "401": { "$ref": "#/components/responses/Error" } } }, "put": { "tags": ["account"], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "400": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/account/notifications": { "get": { "tags": ["account"], "responses": { "200": { "$ref": "#/components/responses/Json" }, "401": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/account/notifications/{id}/read": { "post": { "tags": ["account"], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }], "responses": { "200": { "$ref": "#/components/responses/Json" }, "400": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/stories/{slug}/engagement": { "get": { "tags": ["engagement"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/stories/{slug}/rating": { "post": { "tags": ["engagement"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/stories/{slug}/comments": { "get": { "tags": ["engagement"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "responses": { "200": { "$ref": "#/components/responses/Json" } } }, "post": { "tags": ["engagement"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "202": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/feedback": { "post": { "tags": ["engagement"], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "202": { "$ref": "#/components/responses/Json" } } } },
+    "/v1/admin/stories": { "post": { "tags": ["admin"], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "201": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/admin/stories/{slug}/chapters": { "post": { "tags": ["admin"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "201": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/admin/stories/{slug}/audio": { "post": { "tags": ["admin"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "201": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/admin/stories/{slug}/visibility": { "patch": { "tags": ["admin"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/admin/comments/{id}": { "patch": { "tags": ["admin"], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } }
+  },
+  "components": {
+    "parameters": {
+      "Slug": { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
+      "ChapterSlug": { "name": "chapterSlug", "in": "path", "required": true, "schema": { "type": "string" } },
+      "Page": { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+      "PageSize": { "name": "pageSize", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 50 } },
+      "Sort": { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["latest", "hot", "views", "chapters"] } }
+    },
+    "requestBodies": {
+      "Json": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true } } } },
+      "Credentials": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["email", "password"], "properties": { "email": { "type": "string", "format": "email" }, "password": { "type": "string", "minLength": 8, "maxLength": 72 } } } } } }
+    },
+    "responses": {
+      "Json": { "description": "JSON response", "content": { "application/json": { "schema": { "type": "object" } } } },
+      "Error": { "description": "Structured error", "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "type": "object", "required": ["code", "message", "requestId"] } } } } } }
+    }
+  }
+}

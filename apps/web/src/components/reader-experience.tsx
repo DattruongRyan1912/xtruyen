@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { routes } from "@/lib/routes";
+import { saveProgress } from "@/lib/api";
 import type { ChapterDetail } from "@/lib/types";
 
 const preferenceKey = "xtruyen-reader-preferences";
@@ -28,6 +29,17 @@ export function ReaderExperience({ data }: { data: ChapterDetail }) {
   useEffect(() => {
     window.localStorage.setItem(preferenceKey, JSON.stringify({ fontSize, lineHeight, readerDark }));
   }, [fontSize, lineHeight, readerDark]);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const persist = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => { void saveProgress({ storySlug: data.story.slug, chapterSlug: data.chapter.slug, scrollPosition: Math.round(window.scrollY) }); }, 700);
+    };
+    persist();
+    window.addEventListener("scroll", persist, { passive: true });
+    return () => { window.removeEventListener("scroll", persist); if (timer) window.clearTimeout(timer); };
+  }, [data.story.slug, data.chapter.slug]);
 
   return (
     <section className={`reader-shell ${readerDark ? "reader-dark" : ""}`}>

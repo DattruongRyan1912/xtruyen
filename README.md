@@ -3,10 +3,10 @@
 Behaviorally compatible Vietnamese reading-product prototype built from the
 verified research in [`docs/xtruyen-research/`](docs/xtruyen-research/).
 
-The current vertical slice implements the repository foundation, a standard
-library Go public API, and a Next.js server-rendered public surface using only
-synthetic fixtures. It intentionally does not copy the source site's corpus,
-branding, private data, or unverified internals.
+The implementation uses a standard-library Go API, PostgreSQL as the source of
+truth, Redis for catalog caching/rate limiting, and a Next.js server-rendered
+surface. The content is synthetic and intentionally does not copy the source
+site's corpus, branding, private data, or unverified internals.
 
 ## Run locally
 
@@ -14,31 +14,36 @@ Requirements: Go 1.26+, Node.js 24+, pnpm 10+.
 
 ```text
 cp .env.example .env
-go -C apps/api run ./cmd/api
 pnpm install
+docker compose up -d
+go -C apps/api run ./cmd/api
 pnpm dev:web
 ```
 
 Open `http://localhost:3000`. The web app calls the Go API at
-`http://localhost:8080`; if the API is not running during local development,
-the pages fall back to a small deterministic fixture so the UI shell remains
-inspectable.
+`http://localhost:8080`. Development startup applies migrations and seeds 36
+synthetic stories with 252 chapters. Fixture fallback remains available only
+for local UI inspection; production requires the API and database.
 
-PostgreSQL and Redis are provisioned for the next persistence milestone:
+PostgreSQL and Redis are provisioned for the local persistence stack (PostgreSQL
+uses host port `15432` so it does not collide with another local instance):
 
 ```text
 docker compose up -d
 ```
 
-They are not used as a source of truth by the first slice. The schema draft is
-in [`apps/api/migrations/`](apps/api/migrations/).
+The schema and rollback tooling are in [`apps/api/migrations/`](apps/api/migrations/)
+and [`apps/api/cmd/dbtool/`](apps/api/cmd/dbtool/).
 
 ## Checks
 
 ```text
 make api-test
 make api-format-check
+make api-openapi
+make worker-test
 make web-check
+make smoke-local
 ```
 
 ## Implemented compatibility routes

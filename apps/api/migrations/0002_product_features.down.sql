@@ -1,0 +1,11 @@
+DROP TABLE IF EXISTS audit_logs;
+DROP TABLE IF EXISTS feedback;
+DROP TABLE IF EXISTS comments;
+DROP TABLE IF EXISTS reset_tokens;
+
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users DROP COLUMN IF EXISTS role;
+ALTER TABLE stories
+    DROP COLUMN IF EXISTS rating_count,
+    DROP COLUMN IF EXISTS rating_average,
+    DROP COLUMN IF EXISTS view_count;

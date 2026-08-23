@@ -1,0 +1,214 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/domain"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type Postgres struct {
+	pool *pgxpool.Pool
+}
+
+func NewPostgres(ctx context.Context, databaseURL string) (*Postgres, error) {
+	config, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse database URL: %w", err)
+	}
+	config.MaxConns = 10
+	config.MinConns = 1
+	config.MaxConnIdleTime = 5 * time.Minute
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		return nil, fmt.Errorf("connect database: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("ping database: %w", err)
+	}
+	return &Postgres{pool: pool}, nil
+}
+
+func (p *Postgres) Close() { p.pool.Close() }
+
+func (p *Postgres) Pool() *pgxpool.Pool { return p.pool }
+
+func (p *Postgres) AllStories(ctx context.Context) ([]domain.Story, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT s.id, s.slug, s.title, COALESCE(s.alternative_title, ''), s.description,
+		       COALESCE(s.cover_url, ''), COALESCE(a.id, 0), COALESCE(a.name, ''),
+		       COALESCE(a.slug, ''), s.status, s.has_audio,
+		       COALESCE(s.published_at, s.updated_at), s.updated_at,
+		       s.rating_average::float8, s.view_count
+		FROM stories s
+		LEFT JOIN authors a ON a.id = s.author_id
+		WHERE s.visibility = 'public'
+		ORDER BY s.updated_at DESC, s.id DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list stories: %w", err)
+	}
+	defer rows.Close()
+
+	stories := make([]domain.Story, 0)
+	byID := make(map[int64]*domain.Story)
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id, authorID, views int64
+		var story domain.Story
+		if err := rows.Scan(&id, &story.Slug, &story.Title, &story.AlternativeTitle, &story.Description, &story.CoverURL, &authorID, &story.Author.Name, &story.Author.Slug, &story.Status, &story.HasAudio, &story.PublishedAt, &story.UpdatedAt, &story.Rating, &views); err != nil {
+			return nil, fmt.Errorf("scan story: %w", err)
+		}
+		story.ID = "story-" + strconv.FormatInt(id, 10)
+		story.Author.ID = strconv.FormatInt(authorID, 10)
+		story.Views = int(views)
+		stories = append(stories, story)
+		byID[id] = &stories[len(stories)-1]
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate stories: %w", err)
+	}
+	if len(ids) == 0 {
+		return stories, nil
+	}
+	// Rebuild pointers after the append loop. Taking &stories[len-1] while the
+	// slice grows can leave relationship loaders pointing at an old backing array.
+	byID = make(map[int64]*domain.Story, len(ids))
+	for index, storyID := range ids {
+		byID[storyID] = &stories[index]
+	}
+	if err := p.loadGenres(ctx, ids, byID); err != nil {
+		return nil, err
+	}
+	if err := p.loadTags(ctx, ids, byID); err != nil {
+		return nil, err
+	}
+	if err := p.loadChapters(ctx, ids, byID); err != nil {
+		return nil, err
+	}
+	if err := p.loadAudioTracks(ctx, ids, byID); err != nil {
+		return nil, err
+	}
+	return stories, nil
+}
+
+func (p *Postgres) GetStory(ctx context.Context, slug string) (domain.Story, bool, error) {
+	stories, err := p.AllStories(ctx)
+	if err != nil {
+		return domain.Story{}, false, err
+	}
+	for _, story := range stories {
+		if story.Slug == slug {
+			return story, true, nil
+		}
+	}
+	return domain.Story{}, false, nil
+}
+
+func (p *Postgres) loadGenres(ctx context.Context, ids []int64, byID map[int64]*domain.Story) error {
+	rows, err := p.pool.Query(ctx, `SELECT sg.story_id, g.id, g.name, g.slug FROM story_genres sg JOIN genres g ON g.id = sg.genre_id WHERE sg.story_id = ANY($1) ORDER BY g.name`, ids)
+	if err != nil {
+		return fmt.Errorf("load genres: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var storyID int64
+		var taxonomy domain.Taxonomy
+		if err := rows.Scan(&storyID, &taxonomy.ID, &taxonomy.Name, &taxonomy.Slug); err != nil {
+			return fmt.Errorf("scan genre: %w", err)
+		}
+		if story := byID[storyID]; story != nil {
+			story.Genres = append(story.Genres, taxonomy)
+		}
+	}
+	return rows.Err()
+}
+
+func (p *Postgres) loadTags(ctx context.Context, ids []int64, byID map[int64]*domain.Story) error {
+	rows, err := p.pool.Query(ctx, `SELECT st.story_id, t.id, t.name, t.slug FROM story_tags st JOIN tags t ON t.id = st.tag_id WHERE st.story_id = ANY($1) ORDER BY t.name`, ids)
+	if err != nil {
+		return fmt.Errorf("load tags: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var storyID int64
+		var taxonomy domain.Taxonomy
+		if err := rows.Scan(&storyID, &taxonomy.ID, &taxonomy.Name, &taxonomy.Slug); err != nil {
+			return fmt.Errorf("scan tag: %w", err)
+		}
+		if story := byID[storyID]; story != nil {
+			story.Tags = append(story.Tags, taxonomy)
+			if taxonomy.Slug == "audio" {
+				story.HasAudio = true
+			}
+		}
+	}
+	return rows.Err()
+}
+
+func (p *Postgres) loadChapters(ctx context.Context, ids []int64, byID map[int64]*domain.Story) error {
+	rows, err := p.pool.Query(ctx, `
+		SELECT c.id, c.story_id, c.number::float8, c.slug, c.title, c.content_body,
+		       c.word_count, COALESCE(c.published_at, c.updated_at)
+		FROM chapters c
+		WHERE c.story_id = ANY($1) AND c.visibility = 'public'
+		ORDER BY c.story_id, c.number`, ids)
+	if err != nil {
+		return fmt.Errorf("load chapters: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var chapterID, storyID int64
+		var number float64
+		var chapter domain.Chapter
+		if err := rows.Scan(&chapterID, &storyID, &number, &chapter.Slug, &chapter.Title, &chapter.Content, &chapter.WordCount, &chapter.PublishedAt); err != nil {
+			return fmt.Errorf("scan chapter: %w", err)
+		}
+		chapter.ID = strconv.FormatInt(chapterID, 10)
+		chapter.Number = int(number)
+		if story := byID[storyID]; story != nil {
+			chapter.StorySlug = story.Slug
+			story.Chapters = append(story.Chapters, chapter)
+		}
+	}
+	return rows.Err()
+}
+
+func (p *Postgres) loadAudioTracks(ctx context.Context, ids []int64, byID map[int64]*domain.Story) error {
+	rows, err := p.pool.Query(ctx, `SELECT id, story_id, chapter_id, title, duration_ms, sequence FROM audio_tracks WHERE story_id = ANY($1) AND status = 'ready' ORDER BY story_id, sequence`, ids)
+	if err != nil {
+		return fmt.Errorf("load audio tracks: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var trackID, storyID int64
+		var chapterID *int64
+		var duration int64
+		var track domain.AudioTrack
+		if err := rows.Scan(&trackID, &storyID, &chapterID, &track.Title, &duration, &track.Sequence); err != nil {
+			return fmt.Errorf("scan audio track: %w", err)
+		}
+		track.ID = strconv.FormatInt(trackID, 10)
+		track.DurationSeconds = int(duration / 1000)
+		if story := byID[storyID]; story != nil {
+			if chapterID != nil {
+				chapterIDString := strconv.FormatInt(*chapterID, 10)
+				for _, chapter := range story.Chapters {
+					if chapter.ID == chapterIDString {
+						track.ChapterSlug = chapter.Slug
+						break
+					}
+				}
+			}
+			story.AudioTracks = append(story.AudioTracks, track)
+			story.HasAudio = true
+		}
+	}
+	return rows.Err()
+}
+
+var _ StoryStore = (*Postgres)(nil)

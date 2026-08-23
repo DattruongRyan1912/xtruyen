@@ -10,6 +10,7 @@ type Taxonomy struct {
 
 type AudioTrack struct {
 	ID              string `json:"id"`
+	ChapterSlug     string `json:"chapterSlug,omitempty"`
 	Title           string `json:"title"`
 	DurationSeconds int    `json:"durationSeconds"`
 	Sequence        int    `json:"sequence"`
@@ -93,4 +94,66 @@ type HomePayload struct {
 	Recommendations []StorySummary `json:"recommendations"`
 	LatestUpdates   []StorySummary `json:"latestUpdates"`
 	Genres          []Taxonomy     `json:"genres"`
+}
+
+type User struct {
+	ID           int64     `json:"id"`
+	Email        string    `json:"email"`
+	Role         string    `json:"role"`
+	Status       string    `json:"status"`
+	CreatedAt    time.Time `json:"createdAt"`
+	PasswordHash string    `json:"-"`
+}
+
+type Progress struct {
+	StorySlug      string    `json:"storySlug"`
+	ChapterSlug    string    `json:"chapterSlug"`
+	ChapterNumber  int       `json:"chapterNumber"`
+	ScrollPosition int       `json:"scrollPosition"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+type Comment struct {
+	ID          int64     `json:"id"`
+	StorySlug   string    `json:"storySlug"`
+	ChapterSlug string    `json:"chapterSlug,omitempty"`
+	Author      string    `json:"author"`
+	Body        string    `json:"body"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+type Feedback struct {
+	ID        int64     `json:"id"`
+	Category  string    `json:"category"`
+	Body      string    `json:"body"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+type Preferences struct {
+	Theme                string `json:"theme"`
+	Language             string `json:"language"`
+	NotificationsEnabled bool   `json:"notificationsEnabled"`
+}
+
+type Notification struct {
+	ID        int64          `json:"id"`
+	Type      string         `json:"type"`
+	Payload   map[string]any `json:"payload"`
+	ReadAt    *time.Time     `json:"readAt,omitempty"`
+	CreatedAt time.Time      `json:"createdAt"`
+}
+
+type BookmarkItem struct {
+	StorySlug string    `json:"storySlug"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+type StoryEngagement struct {
+	Bookmarked  bool    `json:"bookmarked"`
+	Rating      int     `json:"rating"`
+	RatingCount int     `json:"ratingCount"`
+	RatingAvg   float64 `json:"ratingAverage"`
 }

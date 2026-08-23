@@ -40,6 +40,7 @@ export type StoryDetail = StorySummary & {
 
 export type AudioTrack = {
   id: string;
+  chapterSlug?: string;
   title: string;
   durationSeconds: number;
   sequence: number;
@@ -76,4 +77,57 @@ export type HomePayload = {
   recommendations: StorySummary[];
   latestUpdates: StorySummary[];
   genres: Taxonomy[];
+};
+
+export type User = {
+  id: number;
+  email: string;
+  role: string;
+  status: string;
+  createdAt: string;
+};
+
+export type Progress = {
+  storySlug: string;
+  chapterSlug: string;
+  chapterNumber: number;
+  scrollPosition: number;
+  updatedAt: string;
+};
+
+export type Engagement = {
+  bookmarked: boolean;
+  rating: number;
+  ratingCount: number;
+  ratingAverage: number;
+};
+
+export type BookmarkItem = {
+  storySlug: string;
+  title: string;
+  updatedAt: string;
+};
+
+export type Preferences = {
+  theme: "system" | "light" | "dark";
+  language: "vi" | "en";
+  notificationsEnabled: boolean;
+};
+
+export type Notification = {
+  id: number;
+  type: string;
+  payload: Record<string, unknown>;
+  readAt?: string;
+  createdAt: string;
+};
+
+export type Comment = {
+  id: number;
+  storySlug: string;
+  chapterSlug?: string;
+  author: string;
+  body: string;
+  status: string;
+  createdAt: string;
 };

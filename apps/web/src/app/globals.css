@@ -28,6 +28,7 @@ html[data-theme="dark"] { color-scheme: dark; }
 body { margin: 0; background: var(--canvas); color: var(--text); font-family: Arial, Helvetica, sans-serif; line-height: 1.55; }
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
+:focus-visible { outline: 3px solid #f8c84a; outline-offset: 3px; }
 button, input, select { font: inherit; }
 button, select { cursor: pointer; }
 h1, h2, h3, p { margin-top: 0; }
@@ -125,6 +126,50 @@ code { padding: 0.15rem 0.35rem; border-radius: 0.25rem; background: color-mix(i
 .reader-heading h1 { margin-bottom: 0; font-size: clamp(1.7rem, 4vw, 2.5rem); }
 .reader-content { max-width: 46rem; min-height: 24rem; margin: 0 auto; padding: 1rem 1.25rem 4rem; font-family: Georgia, "Times New Roman", serif; white-space: pre-wrap; }
 .reader-navigation { display: flex; justify-content: space-between; gap: 1rem; padding: 1rem; border-top: 1px solid var(--divider); background: var(--surface); }
+.audio-player, .engagement-panel, .account-panel, .history-panel, .admin-panel { margin-top: 2rem; border: 1px solid var(--divider); border-radius: 0.7rem; padding: 1.25rem; background: var(--surface); box-shadow: var(--shadow); }
+.audio-player .section-heading, .engagement-panel .section-heading { margin-bottom: 0.8rem; }
+.audio-select, .account-form label, .comment-form label { display: grid; gap: 0.35rem; color: var(--muted); font-size: 0.8rem; font-weight: 700; }
+.audio-select { max-width: 34rem; margin-bottom: 0.85rem; }
+.audio-select select, .account-form input, .account-form select, .account-form textarea, .comment-form textarea { width: 100%; border: 1px solid var(--divider); border-radius: 0.35rem; padding: 0.6rem 0.7rem; background: var(--surface); color: var(--text); }
+.account-form textarea { min-height: 8rem; resize: vertical; }
+.audio-player audio { width: 100%; }
+.audio-status, .form-message { min-height: 1.4rem; margin: 0.65rem 0 0; color: var(--muted); font-size: 0.82rem; }
+.audio-status-error { color: #c2410c; }
+.account-panel, .admin-panel { max-width: 42rem; margin-right: auto; margin-left: auto; }
+.account-workspace { max-width: 64rem; }
+.account-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem; margin-top: 1.4rem; }
+.account-section { display: grid; align-content: start; gap: 0.75rem; border: 1px solid var(--divider); border-radius: 0.55rem; padding: 0.9rem; background: var(--canvas); }
+.account-section h2 { margin-bottom: 0; }
+.account-section.account-form { max-width: none; }
+.checkbox-label { display: flex; align-items: center; gap: 0.45rem; color: var(--text); font-size: 0.82rem; font-weight: 600; }
+.checkbox-label input { accent-color: var(--link); }
+.bookmark-list, .notification-list { display: grid; gap: 0.45rem; }
+.bookmark-list a, .notification { display: grid; gap: 0.1rem; border: 1px solid var(--divider); border-radius: 0.4rem; padding: 0.6rem; background: var(--surface); color: var(--text); text-align: left; }
+.bookmark-list a:hover, .notification:hover { background: color-mix(in srgb, var(--link) 7%, var(--surface)); text-decoration: none; }
+.bookmark-list span, .notification span { color: var(--muted); font-size: 0.75rem; }
+.notification { width: 100%; font: inherit; cursor: pointer; }
+.notification.read { opacity: 0.65; }
+.narrow-page { max-width: 52rem; }
+.account-form { display: grid; gap: 0.9rem; max-width: 28rem; }
+.account-form .button { width: fit-content; }
+.text-button { border: 0; padding: 0; background: transparent; color: var(--link); cursor: pointer; }
+.text-button:hover { text-decoration: underline; }
+.button:disabled { cursor: wait; opacity: 0.6; }
+.rating-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.2rem; margin: 0.75rem 0 1rem; }
+.rating-actions button { border: 0; padding: 0.2rem; background: transparent; color: var(--divider); cursor: pointer; font-size: 1.3rem; }
+.rating-actions button:hover, .rating-actions .rating-selected { color: #d68b00; }
+.comment-form { display: grid; gap: 0.45rem; max-width: 42rem; }
+.comment-form textarea { min-height: 6rem; resize: vertical; }
+.comment-form .button { width: fit-content; }
+.comment-list { display: grid; gap: 0.65rem; margin-top: 1rem; }
+.comment { border-top: 1px solid var(--divider); padding-top: 0.65rem; }
+.comment p { margin: 0.2rem 0 0; }
+.history-list { display: grid; gap: 0.65rem; }
+.history-item { display: grid; gap: 0.15rem; border: 1px solid var(--divider); border-radius: 0.45rem; padding: 0.75rem; background: var(--canvas); }
+.history-item span, .history-item small { color: var(--muted); font-size: 0.8rem; }
+.admin-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin: 1.25rem 0; }
+.admin-grid div { display: grid; gap: 0.3rem; border: 1px solid var(--divider); border-radius: 0.45rem; padding: 0.75rem; }
+.admin-grid span { color: var(--muted); font-size: 0.8rem; }
 .error-panel, .loading-panel, .empty-state { border: 1px solid var(--divider); border-radius: 0.7rem; padding: 2rem; background: var(--surface); text-align: center; }
 .error-panel h1 { margin-bottom: 0.6rem; }
 .back-link { margin-top: 1.5rem; }
@@ -151,6 +196,8 @@ code { padding: 0.15rem 0.35rem; border-radius: 0.25rem; background: color-mix(i
   .chapter-list small { display: none; }
   .reader-toolbar { align-items: flex-start; flex-direction: column; }
   .reader-settings { flex-wrap: wrap; }
+  .admin-grid { grid-template-columns: 1fr; }
+  .account-grid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 520px) {
@@ -160,4 +207,8 @@ code { padding: 0.15rem 0.35rem; border-radius: 0.25rem; background: color-mix(i
   .hero-panel h1 { font-size: 2rem; }
   .story-detail-header { grid-template-columns: 1fr; }
   .cover-large { width: 6rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }

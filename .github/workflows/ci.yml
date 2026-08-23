@@ -20,6 +20,41 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  api-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: xtruyen
+          POSTGRES_USER: xtruyen
+          POSTGRES_PASSWORD: xtruyen_dev
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U xtruyen -d xtruyen"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - run: go run ./cmd/api & api_pid=$!; for i in $(seq 1 30); do curl --fail http://127.0.0.1:8080/healthz && break; sleep 1; done; curl --fail 'http://127.0.0.1:8080/v1/stories?pageSize=50' | grep -q 'duong-den-cau-chuyen'; kill "$api_pid"
+        env:
+          DATABASE_URL: postgres://xtruyen:xtruyen_dev@127.0.0.1:5432/xtruyen?sslmode=disable
+          REDIS_URL: redis://127.0.0.1:6379/0
+          HTTP_ADDR: :8080
+          CORS_ORIGIN: http://localhost:3000
+          SEED_SYNTHETIC: "true"
+
   web:
     runs-on: ubuntu-latest
     steps:
@@ -35,3 +70,4 @@ jobs:
       - run: pnpm lint:web
       - run: pnpm typecheck:web
       - run: pnpm build:web
+      - run: pnpm check:openapi

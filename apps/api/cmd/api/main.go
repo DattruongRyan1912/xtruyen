@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/httpapi"
 	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/repository"
+	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/security"
 	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/service"
 )
 
@@ -16,19 +21,90 @@ func main() {
 	addr := envOr("HTTP_ADDR", ":8080")
 	corsOrigin := envOr("CORS_ORIGIN", "http://localhost:3000")
 
-	repo := repository.NewMemory()
-	catalog := service.New(repo)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var repo repository.StoryStore
+	var closeRepository func()
+	if envOr("XTRUYEN_STORAGE", "postgres") == "memory" {
+		repo = repository.NewMemory()
+		closeRepository = func() {}
+		logger.Warn("using in-memory storage; persistent product features are disabled")
+	} else {
+		postgres, err := repository.NewPostgres(ctx, envOr("DATABASE_URL", "postgres://xtruyen:xtruyen_dev@localhost:15432/xtruyen?sslmode=disable"))
+		if err != nil {
+			logger.Error("database unavailable", "error", err)
+			os.Exit(1)
+		}
+		migrationDir := envOr("MIGRATIONS_DIR", "migrations")
+		if err := repository.ApplyMigrations(ctx, postgres.Pool(), migrationDir); err != nil {
+			postgres.Close()
+			logger.Error("database migrations failed", "error", err)
+			os.Exit(1)
+		}
+		if envBool("SEED_SYNTHETIC", envOr("APP_ENV", "development") != "production") {
+			stories, chapters, err := repository.SeedSynthetic(ctx, postgres.Pool())
+			if err != nil {
+				postgres.Close()
+				logger.Error("synthetic seed failed", "error", err)
+				os.Exit(1)
+			}
+			logger.Info("synthetic catalog ready", "stories", stories, "chapters", chapters)
+		}
+		repo = postgres
+		closeRepository = postgres.Close
+	}
+	defer closeRepository()
+
+	catalogStore := repository.StoryStore(repo)
+	closeCatalogCache := func() {}
+	if storyCache, err := repository.NewStoryCache(ctx, envOr("REDIS_URL", "redis://localhost:6379/0"), repo, 30*time.Second); err != nil {
+		logger.Warn("redis catalog cache unavailable; using database directly", "error", err)
+	} else {
+		catalogStore = storyCache
+		closeCatalogCache = func() { _ = storyCache.Close() }
+	}
+	defer closeCatalogCache()
+	catalog := service.New(catalogStore)
+	accountStore, hasAccounts := repo.(repository.AccountStore)
+	adminStore, hasAdmin := repo.(repository.AdminStore)
+	var accounts *service.AccountService
+	if hasAccounts {
+		accounts = service.NewAccount(accountStore)
+	}
+	if !hasAccounts || !hasAdmin {
+		logger.Warn("account or admin store is unavailable")
+	}
+	var limiter security.Limiter
+	closeLimiter := func() {}
+	if redisLimiter, err := security.NewRedisLimiter(ctx, envOr("REDIS_URL", "redis://localhost:6379/0")); err != nil {
+		logger.Warn("redis rate limiter unavailable; using process-local limiter", "error", err)
+		limiter = security.NewMemoryLimiter()
+	} else {
+		limiter = redisLimiter
+		closeLimiter = func() { _ = redisLimiter.Close() }
+	}
+	defer closeLimiter()
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           httpapi.NewHandler(catalog, corsOrigin),
+		Handler:           httpapi.NewFullHandler(catalog, accounts, adminStore, limiter, corsOrigin, envOr("APP_ENV", "development")),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
-	logger.Info("xtruyen api listening", "addr", addr, "environment", envOr("APP_ENV", "development"))
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			logger.Error("api shutdown failed", "error", err)
+		}
+	}()
+
+	logger.Info("xtruyen api listening", "addr", addr, "environment", envOr("APP_ENV", "development"), "storage", envOr("XTRUYEN_STORAGE", "postgres"))
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("api stopped", "error", err)
 		os.Exit(1)
 	}
@@ -39,4 +115,12 @@ func envOr(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	value, ok := os.LookupEnv(key)
+	if !ok || value == "" {
+		return fallback
+	}
+	return value == "1" || value == "true" || value == "TRUE" || value == "yes"
 }

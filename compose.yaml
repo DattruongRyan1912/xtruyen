@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: xtruyen
       POSTGRES_PASSWORD: xtruyen_dev
     ports:
-      - "5432:5432"
+      - "15432:5432"
     volumes:
       - xtruyen-postgres:/var/lib/postgresql/data
   redis:

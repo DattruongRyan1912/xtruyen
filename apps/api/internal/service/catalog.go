@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"net/url"
 	"sort"
 	"strconv"
@@ -12,10 +13,10 @@ import (
 )
 
 type Service struct {
-	repo *repository.Repository
+	repo repository.StoryStore
 }
 
-func New(repo *repository.Repository) *Service {
+func New(repo repository.StoryStore) *Service {
 	return &Service{repo: repo}
 }
 
@@ -115,27 +116,42 @@ func validSlug(value string) bool {
 	return true
 }
 
-func (s *Service) Home() domain.HomePayload {
-	items := s.repo.AllStories()
+func (s *Service) Home(ctx context.Context) (domain.HomePayload, error) {
+	items, err := s.repo.AllStories(ctx)
+	if err != nil {
+		return domain.HomePayload{}, err
+	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Views > items[j].Views })
 	recommendations := summaries(items[:min(3, len(items))])
 	sort.SliceStable(items, func(i, j int) bool { return items[i].UpdatedAt.After(items[j].UpdatedAt) })
 	latest := summaries(items[:min(4, len(items))])
-	return domain.HomePayload{Recommendations: recommendations, LatestUpdates: latest, Genres: s.Genres()}
+	genres, err := s.taxonomies(ctx, func(story domain.Story) []domain.Taxonomy { return story.Genres })
+	if err != nil {
+		return domain.HomePayload{}, err
+	}
+	return domain.HomePayload{Recommendations: recommendations, LatestUpdates: latest, Genres: genres}, nil
 }
 
-func (s *Service) ListStories(query ListQuery) StoryPage {
-	items := filterStories(s.repo.AllStories(), query)
+func (s *Service) ListStories(ctx context.Context, query ListQuery) (StoryPage, error) {
+	items, err := s.repo.AllStories(ctx)
+	if err != nil {
+		return StoryPage{}, err
+	}
+	items = filterStories(items, query)
 	sortStories(items, query.Sort)
-	return pageStories(items, query.Page, query.PageSize)
+	return pageStories(items, query.Page, query.PageSize), nil
 }
 
-func (s *Service) Search(raw string, values url.Values) (StoryPage, error) {
+func (s *Service) Search(ctx context.Context, raw string, values url.Values) (StoryPage, error) {
 	query := strings.TrimSpace(raw)
 	if len([]rune(query)) < 2 {
 		return StoryPage{}, &ServiceError{Status: 400, Code: "QUERY_TOO_SHORT", Message: "Search query must contain at least 2 characters"}
 	}
 	listQuery, err := ParseListQuery(values)
+	if err != nil {
+		return StoryPage{}, err
+	}
+	items, err := s.repo.AllStories(ctx)
 	if err != nil {
 		return StoryPage{}, err
 	}
@@ -145,7 +161,7 @@ func (s *Service) Search(raw string, values url.Values) (StoryPage, error) {
 		score int
 	}
 	results := make([]scored, 0)
-	for _, story := range s.repo.AllStories() {
+	for _, story := range items {
 		fields := []string{story.Title, story.AlternativeTitle, story.Author.Name}
 		for _, taxonomy := range append(story.Genres, story.Tags...) {
 			fields = append(fields, taxonomy.Name)
@@ -179,8 +195,11 @@ func (s *Service) Search(raw string, values url.Values) (StoryPage, error) {
 	return pageStories(stories, listQuery.Page, listQuery.PageSize), nil
 }
 
-func (s *Service) Story(slug string) (domain.StoryDetail, error) {
-	story, ok := s.repo.GetStory(slug)
+func (s *Service) Story(ctx context.Context, slug string) (domain.StoryDetail, error) {
+	story, ok, err := s.repo.GetStory(ctx, slug)
+	if err != nil {
+		return domain.StoryDetail{}, err
+	}
 	if !ok {
 		return domain.StoryDetail{}, notFound("STORY_NOT_FOUND", "Story not found")
 	}
@@ -188,17 +207,14 @@ func (s *Service) Story(slug string) (domain.StoryDetail, error) {
 	for _, chapter := range story.Chapters {
 		chapters = append(chapters, chapterSummary(chapter))
 	}
-	return domain.StoryDetail{
-		StorySummary: summary(story),
-		Genres:       story.Genres,
-		Tags:         story.Tags,
-		Chapters:     chapters,
-		AudioTracks:  story.AudioTracks,
-	}, nil
+	return domain.StoryDetail{StorySummary: summary(story), Genres: story.Genres, Tags: story.Tags, Chapters: chapters, AudioTracks: story.AudioTracks}, nil
 }
 
-func (s *Service) ChapterList(slug string) ([]domain.ChapterSummary, error) {
-	story, ok := s.repo.GetStory(slug)
+func (s *Service) ChapterList(ctx context.Context, slug string) ([]domain.ChapterSummary, error) {
+	story, ok, err := s.repo.GetStory(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, notFound("STORY_NOT_FOUND", "Story not found")
 	}
@@ -209,8 +225,11 @@ func (s *Service) ChapterList(slug string) ([]domain.ChapterSummary, error) {
 	return items, nil
 }
 
-func (s *Service) Chapter(storySlug, chapterSlug string) (domain.ChapterDetail, error) {
-	story, ok := s.repo.GetStory(storySlug)
+func (s *Service) Chapter(ctx context.Context, storySlug, chapterSlug string) (domain.ChapterDetail, error) {
+	story, ok, err := s.repo.GetStory(ctx, storySlug)
+	if err != nil {
+		return domain.ChapterDetail{}, err
+	}
 	if !ok {
 		return domain.ChapterDetail{}, notFound("STORY_NOT_FOUND", "Story not found")
 	}
@@ -232,60 +251,68 @@ func (s *Service) Chapter(storySlug, chapterSlug string) (domain.ChapterDetail, 
 	return domain.ChapterDetail{}, notFound("CHAPTER_NOT_FOUND", "Chapter not found")
 }
 
-func (s *Service) Genres() []domain.Taxonomy {
-	return s.taxonomies(func(story domain.Story) []domain.Taxonomy { return story.Genres })
+func (s *Service) Genres(ctx context.Context) ([]domain.Taxonomy, error) {
+	return s.taxonomies(ctx, func(story domain.Story) []domain.Taxonomy { return story.Genres })
 }
 
-func (s *Service) Tags() []domain.Taxonomy {
-	return s.taxonomies(func(story domain.Story) []domain.Taxonomy { return story.Tags })
+func (s *Service) Tags(ctx context.Context) ([]domain.Taxonomy, error) {
+	return s.taxonomies(ctx, func(story domain.Story) []domain.Taxonomy { return story.Tags })
 }
 
-func (s *Service) StoriesByTaxonomy(query ListQuery, kind, slug string) (StoryPage, error) {
+func (s *Service) StoriesByTaxonomy(ctx context.Context, query ListQuery, kind, slug string) (StoryPage, error) {
 	if !validSlug(slug) {
 		return StoryPage{}, notFound("TAXONOMY_NOT_FOUND", "Taxonomy not found")
 	}
+	items, err := s.repo.AllStories(ctx)
+	if err != nil {
+		return StoryPage{}, err
+	}
 	query.Genre = ""
 	query.Tag = ""
-	items := make([]domain.Story, 0)
-	for _, story := range s.repo.AllStories() {
+	matched := make([]domain.Story, 0)
+	for _, story := range items {
 		taxonomies := story.Genres
 		if kind == "tag" {
 			taxonomies = story.Tags
 		}
 		for _, taxonomy := range taxonomies {
 			if taxonomy.Slug == slug {
-				items = append(items, story)
+				matched = append(matched, story)
 				break
 			}
 		}
 	}
-	if len(items) == 0 {
+	if len(matched) == 0 {
 		return StoryPage{}, notFound("TAXONOMY_NOT_FOUND", "Taxonomy not found")
 	}
-	items = filterStories(items, query)
-	sortStories(items, query.Sort)
-	return pageStories(items, query.Page, query.PageSize), nil
+	matched = filterStories(matched, query)
+	sortStories(matched, query.Sort)
+	return pageStories(matched, query.Page, query.PageSize), nil
 }
 
-func (s *Service) AudioStories(query ListQuery) StoryPage {
+func (s *Service) AudioStories(ctx context.Context, query ListQuery) (StoryPage, error) {
 	value := true
 	query.Audio = &value
-	return s.ListStories(query)
+	return s.ListStories(ctx, query)
 }
 
-func (s *Service) taxonomies(selectTaxonomies func(domain.Story) []domain.Taxonomy) []domain.Taxonomy {
+func (s *Service) taxonomies(ctx context.Context, selectTaxonomies func(domain.Story) []domain.Taxonomy) ([]domain.Taxonomy, error) {
+	items, err := s.repo.AllStories(ctx)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]domain.Taxonomy{}
-	for _, story := range s.repo.AllStories() {
+	for _, story := range items {
 		for _, taxonomy := range selectTaxonomies(story) {
 			seen[taxonomy.Slug] = taxonomy
 		}
 	}
-	items := make([]domain.Taxonomy, 0, len(seen))
+	result := make([]domain.Taxonomy, 0, len(seen))
 	for _, taxonomy := range seen {
-		items = append(items, taxonomy)
+		result = append(result, taxonomy)
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
-	return items
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	return result, nil
 }
 
 func filterStories(items []domain.Story, query ListQuery) []domain.Story {
@@ -368,23 +395,7 @@ func summary(story domain.Story) domain.StorySummary {
 		value := chapterSummary(story.Chapters[len(story.Chapters)-1])
 		latest = &value
 	}
-	return domain.StorySummary{
-		ID:               story.ID,
-		Slug:             story.Slug,
-		Title:            story.Title,
-		AlternativeTitle: story.AlternativeTitle,
-		Description:      story.Description,
-		CoverURL:         story.CoverURL,
-		Author:           story.Author,
-		Status:           story.Status,
-		HasAudio:         story.HasAudio,
-		TotalChapters:    len(story.Chapters),
-		LatestChapter:    latest,
-		PublishedAt:      story.PublishedAt,
-		UpdatedAt:        story.UpdatedAt,
-		Rating:           story.Rating,
-		Views:            story.Views,
-	}
+	return domain.StorySummary{ID: story.ID, Slug: story.Slug, Title: story.Title, AlternativeTitle: story.AlternativeTitle, Description: story.Description, CoverURL: story.CoverURL, Author: story.Author, Status: story.Status, HasAudio: story.HasAudio, TotalChapters: len(story.Chapters), LatestChapter: latest, PublishedAt: story.PublishedAt, UpdatedAt: story.UpdatedAt, Rating: story.Rating, Views: story.Views}
 }
 
 func chapterSummary(chapter domain.Chapter) domain.ChapterSummary {

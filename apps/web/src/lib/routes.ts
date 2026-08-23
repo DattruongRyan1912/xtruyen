@@ -3,6 +3,10 @@ const segment = (value: string) => encodeURIComponent(value);
 export const routes = {
   home: () => "/",
   catalog: () => "/truyen/",
+  audio: () => "/audio/",
+  account: () => "/account/",
+  history: () => "/history/",
+  admin: () => "/admin/",
   search: (query: string) => `/?s=${encodeURIComponent(query)}&post_type=wp-manga`,
   genre: (slug: string) => `/theloai/${segment(slug)}/`,
   tag: (slug: string) => `/tag/${segment(slug)}/`,

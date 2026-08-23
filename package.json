@@ -8,6 +8,7 @@
     "lint:web": "pnpm --filter @xtruyen/web lint",
     "typecheck:web": "pnpm --filter @xtruyen/web typecheck",
     "test:web": "pnpm --filter @xtruyen/web test",
+    "check:openapi": "node scripts/validate-openapi.mjs",
     "check:web": "pnpm lint:web && pnpm typecheck:web && pnpm build:web",
     "test": "pnpm test:web"
   }

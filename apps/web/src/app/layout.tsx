@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Header } from "@/components/header";
+import { ServiceWorkerRegister } from "@/components/service-worker-register";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -9,15 +10,19 @@ export const metadata: Metadata = {
     template: "%s | XTruyen",
   },
   description: "Nền tảng đọc truyện chữ và audio với dữ liệu synthetic phục vụ phát triển.",
+  applicationName: "XTruyen",
+  openGraph: { type: "website", locale: "vi_VN", siteName: "XTruyen", title: "XTruyen — Đọc truyện synthetic", description: "Khám phá truyện chữ và audio synthetic." },
+  twitter: { card: "summary" },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="vi" data-theme="light">
+    <html lang="vi" data-theme="light" suppressHydrationWarning>
       <body>
         <Header />
         <main>{children}</main>
-        <footer className="site-footer"><div className="shell">XTruyen prototype · synthetic fixtures · 2026</div></footer>
+        <footer className="site-footer"><div className="shell">XTruyen prototype · synthetic dataset · 2026 · <a href="/feedback/">Gửi phản hồi</a></div></footer>
+        <ServiceWorkerRegister />
       </body>
     </html>
   );

@@ -12,9 +12,10 @@ export function Header() {
         </Link>
         <nav className="main-nav" aria-label="Điều hướng chính">
           <Link href={routes.catalog()}>Danh sách</Link>
-          <Link href={routes.tag("audio")}>Audio</Link>
+          <Link href={routes.audio()}>Audio</Link>
           <Link href={routes.genre("tien-hiep")}>Thể loại</Link>
-          <span className="nav-muted">Tài khoản sắp có</span>
+          <Link href={routes.history()}>Lịch sử</Link>
+          <Link href={routes.account()}>Tài khoản</Link>
         </nav>
         <div className="header-actions">
           <form className="search-form" action={routes.home()} method="get">
