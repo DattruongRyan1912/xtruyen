@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -24,6 +26,75 @@ func TestHealthEndpoint(t *testing.T) {
 	if recorder.Header().Get("X-Request-ID") == "" {
 		t.Fatal("expected request id")
 	}
+}
+
+func TestReadinessEndpointUsesDependencyCheck(t *testing.T) {
+	dependencyErr := errors.New("database unavailable")
+	handler := NewFullHandlerWithOptions(
+		service.New(repository.NewMemory()),
+		nil,
+		nil,
+		nil,
+		"http://localhost:3000",
+		"development",
+		HandlerOptions{ReadyCheck: func(context.Context) error { return dependencyErr }},
+	)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d", recorder.Code)
+	}
+
+	readyHandler := NewFullHandlerWithOptions(
+		service.New(repository.NewMemory()),
+		nil,
+		nil,
+		nil,
+		"http://localhost:3000",
+		"development",
+		HandlerOptions{ReadyCheck: func(context.Context) error { return nil }},
+	)
+	recorder = httptest.NewRecorder()
+	readyHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", recorder.Code)
+	}
+}
+
+func TestHandlerCacheInvalidationHooks(t *testing.T) {
+	cache := &cacheInvalidatorStub{}
+	handler := NewFullHandlerWithOptions(
+		service.New(repository.NewMemory()),
+		nil,
+		nil,
+		nil,
+		"http://localhost:3000",
+		"development",
+		HandlerOptions{CacheInvalidator: cache},
+	)
+	handler.invalidateStory(context.Background(), "demo-story")
+	handler.invalidateAll(context.Background())
+	if len(cache.storySlugs) != 1 || cache.storySlugs[0] != "demo-story" {
+		t.Fatalf("unexpected story invalidations: %#v", cache.storySlugs)
+	}
+	if cache.all != 1 {
+		t.Fatalf("expected one full invalidation, got %d", cache.all)
+	}
+}
+
+type cacheInvalidatorStub struct {
+	storySlugs []string
+	all        int
+}
+
+func (s *cacheInvalidatorStub) InvalidateStory(_ context.Context, slug string) error {
+	s.storySlugs = append(s.storySlugs, slug)
+	return nil
+}
+
+func (s *cacheInvalidatorStub) InvalidateAll(_ context.Context) error {
+	s.all++
+	return nil
 }
 
 func TestUnknownStoryReturnsTyped404(t *testing.T) {

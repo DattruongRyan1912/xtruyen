@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -21,13 +22,22 @@ import (
 )
 
 type Handler struct {
-	service    *service.Service
-	accounts   *service.AccountService
-	admin      repository.AdminStore
-	limiter    security.Limiter
-	corsOrigin string
-	appEnv     string
-	metrics    *observability.Metrics
+	service          *service.Service
+	accounts         *service.AccountService
+	admin            repository.AdminStore
+	limiter          security.Limiter
+	cacheInvalidator repository.CacheInvalidator
+	readyCheck       func(context.Context) error
+	onCacheError     func(error)
+	corsOrigin       string
+	appEnv           string
+	metrics          *observability.Metrics
+}
+
+type HandlerOptions struct {
+	CacheInvalidator repository.CacheInvalidator
+	ReadyCheck       func(context.Context) error
+	OnCacheError     func(error)
 }
 
 func NewHandler(catalog *service.Service, corsOrigin string) *Handler {
@@ -35,7 +45,22 @@ func NewHandler(catalog *service.Service, corsOrigin string) *Handler {
 }
 
 func NewFullHandler(catalog *service.Service, accounts *service.AccountService, admin repository.AdminStore, limiter security.Limiter, corsOrigin, appEnv string) *Handler {
-	return &Handler{service: catalog, accounts: accounts, admin: admin, limiter: limiter, corsOrigin: corsOrigin, appEnv: appEnv, metrics: observability.NewMetrics()}
+	return NewFullHandlerWithOptions(catalog, accounts, admin, limiter, corsOrigin, appEnv, HandlerOptions{})
+}
+
+func NewFullHandlerWithOptions(catalog *service.Service, accounts *service.AccountService, admin repository.AdminStore, limiter security.Limiter, corsOrigin, appEnv string, options HandlerOptions) *Handler {
+	return &Handler{
+		service:          catalog,
+		accounts:         accounts,
+		admin:            admin,
+		limiter:          limiter,
+		cacheInvalidator: options.CacheInvalidator,
+		readyCheck:       options.ReadyCheck,
+		onCacheError:     options.OnCacheError,
+		corsOrigin:       corsOrigin,
+		appEnv:           appEnv,
+		metrics:          observability.NewMetrics(),
+	}
 }
 
 func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -94,6 +119,22 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 		writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]string{"status": "ok"}})
+		return
+	}
+	if path == "readyz" {
+		if request.Method != http.MethodGet {
+			methodNotAllowed(writer, requestID)
+			return
+		}
+		if h.readyCheck != nil {
+			readyCtx, cancel := context.WithTimeout(request.Context(), 2*time.Second)
+			defer cancel()
+			if err := h.readyCheck(readyCtx); err != nil {
+				writeError(writer, requestID, http.StatusServiceUnavailable, "NOT_READY", "Required dependencies are not ready", nil)
+				return
+			}
+		}
+		writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]string{"status": "ready"}})
 		return
 	}
 	parts := splitPath(path)
@@ -765,6 +806,7 @@ func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request,
 			handleServiceError(writer, requestID, err)
 			return
 		}
+		h.invalidateStory(request.Context(), parts[1])
 		writeJSON(writer, http.StatusCreated, map[string]any{"data": result})
 		return
 	}
@@ -786,6 +828,7 @@ func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request,
 			handleServiceError(writer, requestID, err)
 			return
 		}
+		h.invalidateStory(request.Context(), parts[1])
 		writeJSON(writer, http.StatusCreated, map[string]any{"data": track})
 		return
 	}
@@ -804,6 +847,7 @@ func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request,
 			handleServiceError(writer, requestID, err)
 			return
 		}
+		h.invalidateStory(request.Context(), parts[1])
 		writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]bool{"updated": true}})
 		return
 	}
@@ -821,6 +865,7 @@ func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request,
 			handleServiceError(writer, requestID, err)
 			return
 		}
+		h.invalidateAll(request.Context())
 		writeJSON(writer, http.StatusCreated, map[string]any{"data": result})
 		return
 	}
@@ -848,6 +893,22 @@ func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request,
 		return
 	}
 	writeError(writer, requestID, http.StatusNotFound, "ROUTE_NOT_FOUND", "Route not found", nil)
+}
+
+func (h *Handler) invalidateStory(ctx context.Context, slug string) {
+	if h.cacheInvalidator != nil {
+		if err := h.cacheInvalidator.InvalidateStory(ctx, slug); err != nil && h.onCacheError != nil {
+			h.onCacheError(err)
+		}
+	}
+}
+
+func (h *Handler) invalidateAll(ctx context.Context) {
+	if h.cacheInvalidator != nil {
+		if err := h.cacheInvalidator.InvalidateAll(ctx); err != nil && h.onCacheError != nil {
+			h.onCacheError(err)
+		}
+	}
 }
 
 func (h *Handler) currentUser(request *http.Request) (*domain.User, error) {

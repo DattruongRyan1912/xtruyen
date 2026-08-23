@@ -34,6 +34,14 @@ func NewStoryCache(ctx context.Context, rawURL string, inner StoryStore, ttl tim
 
 func (c *StoryCache) Close() error { return c.client.Close() }
 
+func (c *StoryCache) InvalidateStory(ctx context.Context, slug string) error {
+	return c.client.Del(ctx, "xtruyen:catalog:all", "xtruyen:catalog:story:"+slug).Err()
+}
+
+func (c *StoryCache) InvalidateAll(ctx context.Context) error {
+	return c.client.Del(ctx, "xtruyen:catalog:all").Err()
+}
+
 func (c *StoryCache) AllStories(ctx context.Context) ([]domain.Story, error) {
 	const key = "xtruyen:catalog:all"
 	if payload, err := c.client.Get(ctx, key).Bytes(); err == nil {
@@ -71,3 +79,4 @@ func (c *StoryCache) GetStory(ctx context.Context, slug string) (domain.Story, b
 }
 
 var _ StoryStore = (*StoryCache)(nil)
+var _ CacheInvalidator = (*StoryCache)(nil)

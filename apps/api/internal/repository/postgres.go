@@ -2,11 +2,13 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
 
 	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/domain"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -22,6 +24,7 @@ func NewPostgres(ctx context.Context, databaseURL string) (*Postgres, error) {
 	config.MaxConns = 10
 	config.MinConns = 1
 	config.MaxConnIdleTime = 5 * time.Minute
+	config.ConnConfig.ConnectTimeout = 5 * time.Second
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
@@ -36,6 +39,13 @@ func NewPostgres(ctx context.Context, databaseURL string) (*Postgres, error) {
 func (p *Postgres) Close() { p.pool.Close() }
 
 func (p *Postgres) Pool() *pgxpool.Pool { return p.pool }
+
+func (p *Postgres) Ping(ctx context.Context) error {
+	if err := p.pool.Ping(ctx); err != nil {
+		return fmt.Errorf("ping database: %w", err)
+	}
+	return nil
+}
 
 func (p *Postgres) AllStories(ctx context.Context) ([]domain.Story, error) {
 	rows, err := p.pool.Query(ctx, `
@@ -97,16 +107,45 @@ func (p *Postgres) AllStories(ctx context.Context) ([]domain.Story, error) {
 }
 
 func (p *Postgres) GetStory(ctx context.Context, slug string) (domain.Story, bool, error) {
-	stories, err := p.AllStories(ctx)
+	var id, authorID, views int64
+	var story domain.Story
+	err := p.pool.QueryRow(ctx, `
+		SELECT s.id, s.slug, s.title, COALESCE(s.alternative_title, ''), s.description,
+		       COALESCE(s.cover_url, ''), COALESCE(a.id, 0), COALESCE(a.name, ''),
+		       COALESCE(a.slug, ''), s.status, s.has_audio,
+		       COALESCE(s.published_at, s.updated_at), s.updated_at,
+		       s.rating_average::float8, s.view_count
+		FROM stories s
+		LEFT JOIN authors a ON a.id = s.author_id
+		WHERE s.slug = $1 AND s.visibility = 'public'`, slug).Scan(
+		&id, &story.Slug, &story.Title, &story.AlternativeTitle, &story.Description,
+		&story.CoverURL, &authorID, &story.Author.Name, &story.Author.Slug, &story.Status,
+		&story.HasAudio, &story.PublishedAt, &story.UpdatedAt, &story.Rating, &views,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Story{}, false, nil
+	}
 	if err != nil {
+		return domain.Story{}, false, fmt.Errorf("get story: %w", err)
+	}
+	story.ID = "story-" + strconv.FormatInt(id, 10)
+	story.Author.ID = strconv.FormatInt(authorID, 10)
+	story.Views = int(views)
+	byID := map[int64]*domain.Story{id: &story}
+	ids := []int64{id}
+	if err := p.loadGenres(ctx, ids, byID); err != nil {
 		return domain.Story{}, false, err
 	}
-	for _, story := range stories {
-		if story.Slug == slug {
-			return story, true, nil
-		}
+	if err := p.loadTags(ctx, ids, byID); err != nil {
+		return domain.Story{}, false, err
 	}
-	return domain.Story{}, false, nil
+	if err := p.loadChapters(ctx, ids, byID); err != nil {
+		return domain.Story{}, false, err
+	}
+	if err := p.loadAudioTracks(ctx, ids, byID); err != nil {
+		return domain.Story{}, false, err
+	}
+	return story, true, nil
 }
 
 func (p *Postgres) loadGenres(ctx context.Context, ids []int64, byID map[int64]*domain.Story) error {

@@ -13,6 +13,7 @@ check_status() {
 }
 
 check_status 200 "$API_URL/healthz"
+check_status 200 "$API_URL/readyz"
 check_status 200 "$API_URL/v1/home"
 check_status 200 "$API_URL/v1/stories?pageSize=50"
 check_status 206 "$API_URL/v1/audio/duong-den-cau-chuyen-3/chuong-1/stream" \

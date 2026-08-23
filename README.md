@@ -35,6 +35,12 @@ docker compose up -d
 The schema and rollback tooling are in [`apps/api/migrations/`](apps/api/migrations/)
 and [`apps/api/cmd/dbtool/`](apps/api/cmd/dbtool/).
 
+`/healthz` is the liveness endpoint; `/readyz` verifies the PostgreSQL source of
+truth when persistent storage is enabled. Redis is optional at runtime: catalog
+reads fall back to PostgreSQL and rate limiting falls back to the process-local
+limiter when Redis cannot be used. Admin catalog mutations invalidate the
+affected Redis entries immediately, with the TTL remaining as a safety net.
+
 ## Checks
 
 ```text

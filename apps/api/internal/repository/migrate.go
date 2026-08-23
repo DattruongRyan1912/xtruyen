@@ -45,16 +45,24 @@ func ApplyMigrations(ctx context.Context, pool *pgxpool.Pool, directory string) 
 		return err
 	}
 	for _, migration := range migrations {
-		var applied bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name = $1)`, migration.Name).Scan(&applied); err != nil {
-			return fmt.Errorf("check migration %s: %w", migration.Name, err)
-		}
-		if applied {
-			continue
-		}
 		tx, err := pool.Begin(ctx)
 		if err != nil {
 			return fmt.Errorf("begin migration %s: %w", migration.Name, err)
+		}
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('xtruyen:migrations'))`); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("lock migration %s: %w", migration.Name, err)
+		}
+		var applied bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name = $1)`, migration.Name).Scan(&applied); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("check migration %s: %w", migration.Name, err)
+		}
+		if applied {
+			if err = tx.Commit(ctx); err != nil {
+				return fmt.Errorf("commit migration %s: %w", migration.Name, err)
+			}
+			continue
 		}
 		if _, err = tx.Exec(ctx, migration.SQL); err != nil {
 			_ = tx.Rollback(ctx)
@@ -72,17 +80,23 @@ func ApplyMigrations(ctx context.Context, pool *pgxpool.Pool, directory string) 
 }
 
 func RollbackLastMigration(ctx context.Context, pool *pgxpool.Pool, directory string) (string, error) {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('xtruyen:migrations'))`); err != nil {
+		_ = tx.Rollback(ctx)
+		return "", fmt.Errorf("lock rollback: %w", err)
+	}
 	var name string
-	if err := pool.QueryRow(ctx, `SELECT name FROM schema_migrations ORDER BY applied_at DESC, name DESC LIMIT 1`).Scan(&name); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT name FROM schema_migrations ORDER BY applied_at DESC, name DESC LIMIT 1`).Scan(&name); err != nil {
+		_ = tx.Rollback(ctx)
 		return "", fmt.Errorf("find latest migration: %w", err)
 	}
 	down, err := os.ReadFile(filepath.Join(directory, name+".down.sql"))
 	if err != nil {
+		_ = tx.Rollback(ctx)
 		return "", fmt.Errorf("read rollback %s: %w", name, err)
-	}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return "", err
 	}
 	if _, err = tx.Exec(ctx, string(down)); err != nil {
 		_ = tx.Rollback(ctx)

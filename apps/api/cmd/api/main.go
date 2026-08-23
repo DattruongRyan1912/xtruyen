@@ -23,6 +23,8 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	startupCtx, cancelStartup := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelStartup()
 
 	var repo repository.StoryStore
 	var closeRepository func()
@@ -31,19 +33,19 @@ func main() {
 		closeRepository = func() {}
 		logger.Warn("using in-memory storage; persistent product features are disabled")
 	} else {
-		postgres, err := repository.NewPostgres(ctx, envOr("DATABASE_URL", "postgres://xtruyen:xtruyen_dev@localhost:15432/xtruyen?sslmode=disable"))
+		postgres, err := repository.NewPostgres(startupCtx, envOr("DATABASE_URL", "postgres://xtruyen:xtruyen_dev@localhost:15432/xtruyen?sslmode=disable"))
 		if err != nil {
 			logger.Error("database unavailable", "error", err)
 			os.Exit(1)
 		}
 		migrationDir := envOr("MIGRATIONS_DIR", "migrations")
-		if err := repository.ApplyMigrations(ctx, postgres.Pool(), migrationDir); err != nil {
+		if err := repository.ApplyMigrations(startupCtx, postgres.Pool(), migrationDir); err != nil {
 			postgres.Close()
 			logger.Error("database migrations failed", "error", err)
 			os.Exit(1)
 		}
 		if envBool("SEED_SYNTHETIC", envOr("APP_ENV", "development") != "production") {
-			stories, chapters, err := repository.SeedSynthetic(ctx, postgres.Pool())
+			stories, chapters, err := repository.SeedSynthetic(startupCtx, postgres.Pool())
 			if err != nil {
 				postgres.Close()
 				logger.Error("synthetic seed failed", "error", err)
@@ -57,11 +59,13 @@ func main() {
 	defer closeRepository()
 
 	catalogStore := repository.StoryStore(repo)
+	var cacheInvalidator repository.CacheInvalidator
 	closeCatalogCache := func() {}
-	if storyCache, err := repository.NewStoryCache(ctx, envOr("REDIS_URL", "redis://localhost:6379/0"), repo, 30*time.Second); err != nil {
+	if storyCache, err := repository.NewStoryCache(startupCtx, envOr("REDIS_URL", "redis://localhost:6379/0"), repo, 30*time.Second); err != nil {
 		logger.Warn("redis catalog cache unavailable; using database directly", "error", err)
 	} else {
 		catalogStore = storyCache
+		cacheInvalidator = storyCache
 		closeCatalogCache = func() { _ = storyCache.Close() }
 	}
 	defer closeCatalogCache()
@@ -77,7 +81,7 @@ func main() {
 	}
 	var limiter security.Limiter
 	closeLimiter := func() {}
-	if redisLimiter, err := security.NewRedisLimiter(ctx, envOr("REDIS_URL", "redis://localhost:6379/0")); err != nil {
+	if redisLimiter, err := security.NewRedisLimiter(startupCtx, envOr("REDIS_URL", "redis://localhost:6379/0")); err != nil {
 		logger.Warn("redis rate limiter unavailable; using process-local limiter", "error", err)
 		limiter = security.NewMemoryLimiter()
 	} else {
@@ -85,9 +89,19 @@ func main() {
 		closeLimiter = func() { _ = redisLimiter.Close() }
 	}
 	defer closeLimiter()
+	var readyCheck func(context.Context) error
+	if checker, ok := repo.(interface{ Ping(context.Context) error }); ok {
+		readyCheck = checker.Ping
+	}
 	server := &http.Server{
-		Addr:              addr,
-		Handler:           httpapi.NewFullHandler(catalog, accounts, adminStore, limiter, corsOrigin, envOr("APP_ENV", "development")),
+		Addr: addr,
+		Handler: httpapi.NewFullHandlerWithOptions(catalog, accounts, adminStore, limiter, corsOrigin, envOr("APP_ENV", "development"), httpapi.HandlerOptions{
+			CacheInvalidator: cacheInvalidator,
+			ReadyCheck:       readyCheck,
+			OnCacheError: func(err error) {
+				logger.Warn("catalog cache invalidation failed; TTL fallback remains active", "error", err)
+			},
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

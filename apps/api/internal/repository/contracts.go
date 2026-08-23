@@ -12,6 +12,11 @@ type StoryStore interface {
 	GetStory(context.Context, string) (domain.Story, bool, error)
 }
 
+type CacheInvalidator interface {
+	InvalidateStory(context.Context, string) error
+	InvalidateAll(context.Context) error
+}
+
 type AccountStore interface {
 	CreateUser(context.Context, string, string) (domain.User, error)
 	FindUserByEmail(context.Context, string) (domain.User, bool, error)
