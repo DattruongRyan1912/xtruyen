@@ -1,0 +1,96 @@
+package domain
+
+import "time"
+
+type Taxonomy struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+}
+
+type AudioTrack struct {
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	DurationSeconds int    `json:"durationSeconds"`
+	Sequence        int    `json:"sequence"`
+	MediaURL        string `json:"mediaUrl,omitempty"`
+}
+
+type Chapter struct {
+	ID          string    `json:"id"`
+	StorySlug   string    `json:"storySlug"`
+	Number      int       `json:"number"`
+	Slug        string    `json:"slug"`
+	Title       string    `json:"title"`
+	Content     string    `json:"content"`
+	WordCount   int       `json:"wordCount"`
+	PublishedAt time.Time `json:"publishedAt"`
+}
+
+type ChapterSummary struct {
+	ID          string    `json:"id"`
+	Number      int       `json:"number"`
+	Slug        string    `json:"slug"`
+	Title       string    `json:"title"`
+	WordCount   int       `json:"wordCount"`
+	PublishedAt time.Time `json:"publishedAt"`
+}
+
+type Story struct {
+	ID               string
+	Slug             string
+	Title            string
+	AlternativeTitle string
+	Description      string
+	CoverURL         string
+	Author           Taxonomy
+	Status           string
+	HasAudio         bool
+	PublishedAt      time.Time
+	UpdatedAt        time.Time
+	Genres           []Taxonomy
+	Tags             []Taxonomy
+	Chapters         []Chapter
+	AudioTracks      []AudioTrack
+	Rating           float64
+	Views            int
+}
+
+type StorySummary struct {
+	ID               string          `json:"id"`
+	Slug             string          `json:"slug"`
+	Title            string          `json:"title"`
+	AlternativeTitle string          `json:"alternativeTitle,omitempty"`
+	Description      string          `json:"description"`
+	CoverURL         string          `json:"coverUrl,omitempty"`
+	Author           Taxonomy        `json:"author"`
+	Status           string          `json:"status"`
+	HasAudio         bool            `json:"hasAudio"`
+	TotalChapters    int             `json:"totalChapters"`
+	LatestChapter    *ChapterSummary `json:"latestChapter,omitempty"`
+	PublishedAt      time.Time       `json:"publishedAt"`
+	UpdatedAt        time.Time       `json:"updatedAt"`
+	Rating           float64         `json:"rating"`
+	Views            int             `json:"views"`
+}
+
+type StoryDetail struct {
+	StorySummary
+	Genres      []Taxonomy       `json:"genres"`
+	Tags        []Taxonomy       `json:"tags"`
+	Chapters    []ChapterSummary `json:"chapters"`
+	AudioTracks []AudioTrack     `json:"audioTracks,omitempty"`
+}
+
+type ChapterDetail struct {
+	Story    StorySummary    `json:"story"`
+	Chapter  Chapter         `json:"chapter"`
+	Previous *ChapterSummary `json:"previous,omitempty"`
+	Next     *ChapterSummary `json:"next,omitempty"`
+}
+
+type HomePayload struct {
+	Recommendations []StorySummary `json:"recommendations"`
+	LatestUpdates   []StorySummary `json:"latestUpdates"`
+	Genres          []Taxonomy     `json:"genres"`
+}

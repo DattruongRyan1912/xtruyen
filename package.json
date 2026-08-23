@@ -1,0 +1,14 @@
+{
+  "name": "xtruyen",
+  "private": true,
+  "packageManager": "pnpm@10.14.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @xtruyen/web dev",
+    "build:web": "pnpm --filter @xtruyen/web build",
+    "lint:web": "pnpm --filter @xtruyen/web lint",
+    "typecheck:web": "pnpm --filter @xtruyen/web typecheck",
+    "test:web": "pnpm --filter @xtruyen/web test",
+    "check:web": "pnpm lint:web && pnpm typecheck:web && pnpm build:web",
+    "test": "pnpm test:web"
+  }
+}

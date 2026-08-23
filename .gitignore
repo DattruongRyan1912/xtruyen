@@ -1,0 +1,17 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+node_modules/
+.pnpm-store/
+.next/
+out/
+coverage/
+dist/
+tmp/
+*.log
+*.tsbuildinfo
+
+# Go build/test artifacts
+apps/api/bin/
+apps/worker/bin/
