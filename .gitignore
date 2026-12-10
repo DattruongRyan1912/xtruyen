@@ -5,10 +5,12 @@
 node_modules/
 .pnpm-store/
 .next/
+.next-dev/
 out/
 coverage/
 dist/
 tmp/
+data/
 *.log
 *.tsbuildinfo
 
