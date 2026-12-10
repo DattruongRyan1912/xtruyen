@@ -196,17 +196,28 @@ async function logoutInPage(client) {
   })()`);
 }
 
-test("C11: Cross-app auth login on admin (:6301) shares active session with web (:6300) and logout invalidates both", async () => {
-  const { client, dispose } = await launchBrowser();
+test("C11: Cross-app auth login on admin shares active session with web and logout invalidates both", async () => {
+  const c11WebBase = HTTPS_PROXY_PORT ? `https://novellathai.test:${HTTPS_PROXY_PORT}` : WEB_BASE_URL;
+  const c11AdminBase = HTTPS_PROXY_PORT ? `https://admin.novellathai.test:${HTTPS_PROXY_PORT}` : ADMIN_BASE_URL;
+  const { client, dispose } = await launchBrowser(
+    HTTPS_PROXY_PORT
+      ? {
+          extraArgs: [
+            "--ignore-certificate-errors",
+            "--host-resolver-rules=MAP novellathai.test 127.0.0.1,MAP admin.novellathai.test 127.0.0.1",
+          ],
+        }
+      : {}
+  );
   try {
     // 1. Login on Admin Studio
-    await loginViaUI(client, `${ADMIN_BASE_URL}/login`, TEST_EMAIL, TEST_PASSWORD);
+    await loginViaUI(client, `${c11AdminBase}/login`, TEST_EMAIL, TEST_PASSWORD);
     const adminMe = await fetchAuthMeInPage(client);
     assert.equal(adminMe.status, 200);
     assert.equal(adminMe.body?.data?.email, TEST_EMAIL);
 
     // 2. Navigate to Web /account and verify active session is visible without logging in again
-    await navigate(client, `${WEB_BASE_URL}/account`);
+    await navigate(client, `${c11WebBase}/account`);
     await client.waitFor(`document.body.innerText.includes(${JSON.stringify(TEST_EMAIL)})`, 10000);
     const webMe = await fetchAuthMeInPage(client);
     assert.equal(webMe.status, 200);
@@ -228,7 +239,7 @@ test("C11: Cross-app auth login on admin (:6301) shares active session with web 
     const webAfterLogout = await fetchAuthMeInPage(client);
     assert.equal(webAfterLogout.status, 401);
 
-    await navigate(client, `${ADMIN_BASE_URL}/`);
+    await navigate(client, `${c11AdminBase}/`);
     const adminAfterLogout = await fetchAuthMeInPage(client);
     assert.equal(adminAfterLogout.status, 401);
   } finally {
