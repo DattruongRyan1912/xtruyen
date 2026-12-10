@@ -222,20 +222,42 @@ fs.writeFileSync(process.env.STATE_FILE, JSON.stringify(state, null, 2) + "\n", 
 cleanup_pids_from_json() {
   local pids_json="$1"
   node -e '
-const pids = JSON.parse(process.argv[1] || "[]");
-for (const entry of pids) {
-  if (entry && Number.isInteger(entry.pid) && entry.pid > 1) {
-    try { process.kill(entry.pid, "SIGTERM"); } catch {}
-  }
+const { execFileSync } = require("node:child_process");
+const roots = JSON.parse(process.argv[1] || "[]")
+  .map((e) => e && e.pid)
+  .filter((pid) => Number.isInteger(pid) && pid > 1);
+if (roots.length === 0) process.exit(0);
+
+const collectTree = (seedPids) => {
+  const seen = new Set(seedPids);
+  try {
+    const out = execFileSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" });
+    const edges = out.split(/\r?\n/).map((l) => l.trim().split(/\s+/).map(Number)).filter(([p, pp]) => Number.isInteger(p) && Number.isInteger(pp));
+    let added = true;
+    while (added) {
+      added = false;
+      for (const [p, pp] of edges) {
+        if (seen.has(pp) && !seen.has(p)) {
+          seen.add(p);
+          added = true;
+        }
+      }
+    }
+  } catch {}
+  return Array.from(seen).filter((p) => p > 1).reverse();
+};
+
+const targets = collectTree(roots);
+for (const pid of targets) {
+  try { process.kill(pid, "SIGTERM"); } catch {}
 }
-' "$pids_json" || true
-  sleep 1
-  node -e '
-const pids = JSON.parse(process.argv[1] || "[]");
-for (const entry of pids) {
-  if (entry && Number.isInteger(entry.pid) && entry.pid > 1) {
-    try { process.kill(entry.pid, 0); process.kill(entry.pid, "SIGKILL"); } catch {}
-  }
+const deadline = Date.now() + 3000;
+while (Date.now() < deadline) {
+  if (!targets.some((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } })) break;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+}
+for (const pid of targets) {
+  try { process.kill(pid, 0); process.kill(pid, "SIGKILL"); } catch {}
 }
 ' "$pids_json" || true
 }
