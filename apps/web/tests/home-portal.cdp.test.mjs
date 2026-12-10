@@ -926,7 +926,8 @@ async function runTests() {
     await cdp.evaluate(`window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' })`);
     await wait(140);
     await cdp.evaluate(`window.scrollTo({ top: 0, behavior: 'instant' })`);
-    await wait(140);
+    // Wait for any 1.1s Odometer IntersectionObserver count-up triggered during warmup to finish
+    await wait(1250);
 
     const metricsBefore = await cdp.send("Performance.getMetrics");
     const layoutBefore = metricsBefore.metrics.find((m) => m.name === "LayoutCount")?.value ?? -1;
