@@ -1,0 +1,33 @@
+name: novellathai-wave1-e2e
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: novellathai_e2e_wave1
+      POSTGRES_USER: xtruyen
+      POSTGRES_PASSWORD: ${E2E_POSTGRES_PASSWORD:-xtruyen_e2e}
+    ports:
+      - "127.0.0.1:15433:5432"
+    volumes:
+      - novellathai-e2e-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xtruyen -d novellathai_e2e_wave1"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6381:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 2s
+
+volumes:
+  novellathai-e2e-postgres:

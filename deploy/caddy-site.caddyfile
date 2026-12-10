@@ -1,12 +1,39 @@
-xtruyen.truongquocdat.id.vn {
+(trusted_proxy_headers) {
+	header_up -Forwarded
+	header_up -X-Forwarded-Port
+	header_up X-Forwarded-For {remote_host}
+	header_up X-Forwarded-Proto {scheme}
+	header_up X-Forwarded-Host {host}
+}
+
+novellathai.com {
 	encode zstd gzip
 	@api path /v1* /healthz /readyz
-	reverse_proxy @api 172.18.0.1:18111 {
+	reverse_proxy @api 127.0.0.1:18111 {
+		import trusted_proxy_headers
 		transport http {
 			read_timeout 180s
 			write_timeout 180s
 			response_header_timeout 180s
 		}
 	}
-	reverse_proxy 172.18.0.1:18110
+	reverse_proxy 127.0.0.1:18110 {
+		import trusted_proxy_headers
+	}
+}
+
+admin.novellathai.com {
+	encode zstd gzip
+	@api path /v1* /healthz /readyz
+	reverse_proxy @api 127.0.0.1:18111 {
+		import trusted_proxy_headers
+		transport http {
+			read_timeout 180s
+			write_timeout 180s
+			response_header_timeout 180s
+		}
+	}
+	reverse_proxy 127.0.0.1:18112 {
+		import trusted_proxy_headers
+	}
 }

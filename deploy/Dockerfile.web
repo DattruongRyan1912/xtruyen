@@ -3,6 +3,7 @@ RUN corepack enable
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/
+COPY apps/admin/package.json apps/admin/
 RUN pnpm install --frozen-lockfile
 COPY apps/web apps/web
 ARG NEXT_PUBLIC_SITE_URL
