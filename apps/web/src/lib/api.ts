@@ -1,3 +1,4 @@
+import { localizeTaxonomy } from "@/lib/copy.th";
 import { fallbackChapter, fallbackHome, fallbackPage, fallbackStory } from "@/lib/fixtures";
 import type {
   AudioCaptionPayload,
@@ -66,13 +67,14 @@ const HOME_LATEST_LIMIT = 10;
 export async function getHome(): Promise<HomePayload> {
   try {
     const home = await request<HomePayload>("/v1/home");
-    if (home.latestUpdates.length >= HOME_LATEST_LIMIT) return home;
+    const genres = (home.genres ?? []).map(localizeTaxonomy);
+    if (home.latestUpdates.length >= HOME_LATEST_LIMIT) return { ...home, genres };
 
     try {
       const latest = await request<StoryPage>("/v1/stories?page=1&pageSize=10&sort=latest");
-      return { ...home, latestUpdates: latest.items.slice(0, HOME_LATEST_LIMIT) };
+      return { ...home, genres, latestUpdates: latest.items.slice(0, HOME_LATEST_LIMIT) };
     } catch {
-      return home;
+      return { ...home, genres };
     }
   } catch {
     if (allowFixtureFallback()) return fallbackHome;
@@ -110,7 +112,8 @@ export async function searchStories(query: string): Promise<StoryPage> {
 
 export async function getGenres(): Promise<Taxonomy[]> {
   try {
-    return await request<Taxonomy[]>("/v1/genres");
+    const items = await request<Taxonomy[]>("/v1/genres");
+    return items.map(localizeTaxonomy);
   } catch {
     if (allowFixtureFallback()) return fallbackHome.genres;
     throw new Error("ไม่สามารถโหลดรายการหมวดหมู่ได้");
@@ -119,7 +122,12 @@ export async function getGenres(): Promise<Taxonomy[]> {
 
 export async function getStory(slug: string): Promise<StoryDetail | null> {
   try {
-    return await request<StoryDetail>(`/v1/stories/${encodeURIComponent(slug)}`);
+    const story = await request<StoryDetail>(`/v1/stories/${encodeURIComponent(slug)}`);
+    return {
+      ...story,
+      genres: (story.genres ?? []).map(localizeTaxonomy),
+      tags: (story.tags ?? []).map(localizeTaxonomy),
+    };
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
     if (allowFixtureFallback()) return slug === fallbackStory.slug ? fallbackStory : null;

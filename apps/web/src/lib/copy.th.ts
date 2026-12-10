@@ -42,6 +42,8 @@ export function formatTaxonomySlugLabel(slug: string): string {
     "phieu-luu": "ผจญภัย",
     "trinh-tham": "สืบสวนสอบสวน",
     "do-thi": "ร่วมสมัย · เมืองใหญ่",
+    "fantasy": "แฟนตาซี · ต่างโลก",
+    "xianxia": "กำลังภายใน · เซียน",
     audio: "นิยายเสียง",
   };
   if (known[slug]) return known[slug];
@@ -50,6 +52,19 @@ export function formatTaxonomySlugLabel(slug: string): string {
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+const NON_THAI_LATIN_DIACRITIC_RE = /[\u00C0-\u024F\u1EA0-\u1EF9]/;
+
+export function localizeTaxonomy<T extends { slug: string; name: string }>(item: T): T {
+  const known = formatTaxonomySlugLabel(item.slug);
+  if (known !== item.slug.split("-").filter(Boolean).map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ")) {
+    return { ...item, name: known };
+  }
+  if (item.name && !NON_THAI_LATIN_DIACRITIC_RE.test(item.name)) {
+    return item;
+  }
+  return { ...item, name: known };
 }
 
 export const TH_COPY = {
