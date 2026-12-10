@@ -16,6 +16,11 @@ type Service struct {
 	repo repository.StoryStore
 }
 
+const (
+	homeRecommendationsLimit = 8
+	homeLatestLimit          = 10
+)
+
 func New(repo repository.StoryStore) *Service {
 	return &Service{repo: repo}
 }
@@ -122,9 +127,9 @@ func (s *Service) Home(ctx context.Context) (domain.HomePayload, error) {
 		return domain.HomePayload{}, err
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Views > items[j].Views })
-	recommendations := summaries(items[:min(3, len(items))])
+	recommendations := summaries(items[:min(homeRecommendationsLimit, len(items))])
 	sort.SliceStable(items, func(i, j int) bool { return items[i].UpdatedAt.After(items[j].UpdatedAt) })
-	latest := summaries(items[:min(4, len(items))])
+	latest := summaries(items[:min(homeLatestLimit, len(items))])
 	genres, err := s.taxonomies(ctx, func(story domain.Story) []domain.Taxonomy { return story.Genres })
 	if err != nil {
 		return domain.HomePayload{}, err
@@ -246,6 +251,13 @@ func (s *Service) Chapter(ctx context.Context, storySlug, chapterSlug string) (d
 			value := chapterSummary(story.Chapters[index+1])
 			next = &value
 		}
+		if chapter.Content == "" {
+			body, bodyErr := s.repo.ChapterBody(ctx, storySlug, chapterSlug)
+			if bodyErr != nil {
+				return domain.ChapterDetail{}, bodyErr
+			}
+			chapter.Content = body
+		}
 		return domain.ChapterDetail{Story: summary(story), Chapter: chapter, Previous: previous, Next: next}, nil
 	}
 	return domain.ChapterDetail{}, notFound("CHAPTER_NOT_FOUND", "Chapter not found")
@@ -353,10 +365,10 @@ func sortStories(items []domain.Story, sortBy string) {
 			}
 			return items[i].Views > items[j].Views
 		case "chapters":
-			if len(items[i].Chapters) == len(items[j].Chapters) {
+			if chapterTotal(items[i]) == chapterTotal(items[j]) {
 				return items[i].UpdatedAt.After(items[j].UpdatedAt)
 			}
-			return len(items[i].Chapters) > len(items[j].Chapters)
+			return chapterTotal(items[i]) > chapterTotal(items[j])
 		default:
 			return items[i].UpdatedAt.After(items[j].UpdatedAt)
 		}
@@ -395,7 +407,14 @@ func summary(story domain.Story) domain.StorySummary {
 		value := chapterSummary(story.Chapters[len(story.Chapters)-1])
 		latest = &value
 	}
-	return domain.StorySummary{ID: story.ID, Slug: story.Slug, Title: story.Title, AlternativeTitle: story.AlternativeTitle, Description: story.Description, CoverURL: story.CoverURL, Author: story.Author, Status: story.Status, HasAudio: story.HasAudio, TotalChapters: len(story.Chapters), LatestChapter: latest, PublishedAt: story.PublishedAt, UpdatedAt: story.UpdatedAt, Rating: story.Rating, Views: story.Views}
+	return domain.StorySummary{ID: story.ID, Slug: story.Slug, Title: story.Title, AlternativeTitle: story.AlternativeTitle, Description: story.Description, CoverURL: story.CoverURL, Author: story.Author, Status: story.Status, HasAudio: story.HasAudio, TotalChapters: chapterTotal(story), LatestChapter: latest, PublishedAt: story.PublishedAt, UpdatedAt: story.UpdatedAt, Rating: story.Rating, Views: story.Views}
+}
+
+func chapterTotal(story domain.Story) int {
+	if story.ChapterCount > 0 {
+		return story.ChapterCount
+	}
+	return len(story.Chapters)
 }
 
 func chapterSummary(chapter domain.Chapter) domain.ChapterSummary {

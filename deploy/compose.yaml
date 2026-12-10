@@ -1,0 +1,70 @@
+name: xtruyen
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: xtruyen
+      POSTGRES_USER: xtruyen
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - xtruyen-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xtruyen -d xtruyen"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - xtruyen-redis:/data
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      HTTP_ADDR: :6080
+      SEED_SYNTHETIC: "false"
+      MIGRATIONS_DIR: /app/migrations
+      DATABASE_URL: postgres://xtruyen:${POSTGRES_PASSWORD}@postgres:5432/xtruyen?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      AUDIO_DIR: /app/data/audio
+      TTS_BIN: /usr/bin/edge-tts
+    volumes:
+      - xtruyen-audio:/app/data/audio
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "18111:6080"
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+        API_INTERNAL_URL: http://api:6080
+    restart: unless-stopped
+    environment:
+      API_INTERNAL_URL: http://api:6080
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+    depends_on:
+      - api
+    ports:
+      - "18110:6300"
+
+volumes:
+  xtruyen-postgres:
+  xtruyen-redis:
+  xtruyen-audio:

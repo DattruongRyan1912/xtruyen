@@ -13,21 +13,22 @@ import (
 )
 
 type Repository struct {
-	mu            sync.RWMutex
-	stories       map[string]domain.Story
-	users         map[int64]domain.User
-	byEmail       map[string]int64
-	sessions      map[string]memorySession
-	resets        map[string]memoryReset
-	progress      map[string]domain.Progress
-	bookmarks     map[string]bool
-	ratings       map[string]int
-	comments      []domain.Comment
-	feedback      []domain.Feedback
-	preferences   map[int64]domain.Preferences
-	notifications map[int64][]domain.Notification
-	hidden        map[string]bool
-	nextID        int64
+	mu                sync.RWMutex
+	stories           map[string]domain.Story
+	users             map[int64]domain.User
+	byEmail           map[string]int64
+	sessions          map[string]memorySession
+	resets            map[string]memoryReset
+	progress          map[string]domain.Progress
+	bookmarks         map[string]bool
+	ratings           map[string]int
+	comments          []domain.Comment
+	feedback          []domain.Feedback
+	preferences       map[int64]domain.Preferences
+	notifications     map[int64][]domain.Notification
+	hidden            map[string]bool
+	chapterVisibility map[string]string
+	nextID            int64
 }
 
 type memorySession struct {
@@ -102,7 +103,7 @@ func NewMemory() *Repository {
 	for _, story := range stories {
 		bySlug[story.Slug] = story
 	}
-	return &Repository{stories: bySlug, users: map[int64]domain.User{}, byEmail: map[string]int64{}, sessions: map[string]memorySession{}, resets: map[string]memoryReset{}, progress: map[string]domain.Progress{}, bookmarks: map[string]bool{}, ratings: map[string]int{}, hidden: map[string]bool{}, preferences: map[int64]domain.Preferences{}, notifications: map[int64][]domain.Notification{}, nextID: 1}
+	return &Repository{stories: bySlug, users: map[int64]domain.User{}, byEmail: map[string]int64{}, sessions: map[string]memorySession{}, resets: map[string]memoryReset{}, progress: map[string]domain.Progress{}, bookmarks: map[string]bool{}, ratings: map[string]int{}, hidden: map[string]bool{}, chapterVisibility: map[string]string{}, preferences: map[int64]domain.Preferences{}, notifications: map[int64][]domain.Notification{}, nextID: 1}
 }
 
 func makeStory(slug, title, description, status string, updatedAt time.Time, genres, tags []domain.Taxonomy, chapterTitles []string, hasAudio bool, rating float64, views int) domain.Story {
@@ -159,7 +160,10 @@ func (r *Repository) AllStories(_ context.Context) ([]domain.Story, error) {
 	defer r.mu.RUnlock()
 	items := make([]domain.Story, 0, len(r.stories))
 	for _, story := range r.stories {
-		items = append(items, story)
+		if story.DeletedAt != nil {
+			continue
+		}
+		items = append(items, r.visibleStory(story))
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Slug < items[j].Slug })
 	return items, nil
@@ -169,10 +173,54 @@ func (r *Repository) GetStory(_ context.Context, slug string) (domain.Story, boo
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	story, ok := r.stories[slug]
-	if r.hidden[slug] {
+	if r.hidden[slug] || story.DeletedAt != nil {
 		return domain.Story{}, false, nil
 	}
-	return story, ok, nil
+	return r.visibleStory(story), ok, nil
+}
+
+func chapterKey(storySlug, chapterSlug string) string { return storySlug + "/" + chapterSlug }
+
+func (r *Repository) visibleStory(story domain.Story) domain.Story {
+	chapters := make([]domain.Chapter, 0, len(story.Chapters))
+	visible := make(map[string]bool, len(story.Chapters))
+	for _, chapter := range story.Chapters {
+		visibility := r.chapterVisibility[chapterKey(story.Slug, chapter.Slug)]
+		if visibility != "" && visibility != "public" {
+			continue
+		}
+		chapters = append(chapters, chapter)
+		visible[chapter.Slug] = true
+	}
+	tracks := make([]domain.AudioTrack, 0, len(story.AudioTracks))
+	for _, track := range story.AudioTracks {
+		if track.ChapterSlug == "" || visible[track.ChapterSlug] {
+			tracks = append(tracks, track)
+		}
+	}
+	story.Chapters = chapters
+	story.AudioTracks = tracks
+	story.ChapterCount = len(chapters)
+	return story
+}
+
+func (r *Repository) ChapterBody(_ context.Context, storySlug, chapterSlug string) (string, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	story, ok := r.stories[storySlug]
+	if !ok || r.hidden[storySlug] {
+		return "", fmt.Errorf("chapter not found")
+	}
+	for _, chapter := range story.Chapters {
+		if chapter.Slug == chapterSlug {
+			visibility := r.chapterVisibility[chapterKey(storySlug, chapterSlug)]
+			if visibility != "" && visibility != "public" {
+				return "", fmt.Errorf("chapter not found")
+			}
+			return chapter.Content, nil
+		}
+	}
+	return "", fmt.Errorf("chapter not found")
 }
 
 func (r *Repository) CreateUser(_ context.Context, email, passwordHash string) (domain.User, error) {
@@ -500,7 +548,57 @@ func (r *Repository) CreateChapter(_ context.Context, storySlug string, chapter 
 	chapter.StorySlug = storySlug
 	story.Chapters = append(story.Chapters, chapter)
 	r.stories[storySlug] = story
+	r.chapterVisibility[chapterKey(storySlug, chapter.Slug)] = "draft"
 	return domain.ChapterSummary{ID: chapter.ID, Number: chapter.Number, Slug: chapter.Slug, Title: chapter.Title, WordCount: chapter.WordCount, PublishedAt: chapter.PublishedAt}, nil
+}
+
+func (r *Repository) SetChapterVisibility(_ context.Context, storySlug, chapterSlug, visibility string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	story, ok := r.stories[storySlug]
+	if !ok {
+		return fmt.Errorf("story not found")
+	}
+	for _, chapter := range story.Chapters {
+		if chapter.Slug == chapterSlug {
+			r.chapterVisibility[chapterKey(storySlug, chapterSlug)] = visibility
+			return nil
+		}
+	}
+	return fmt.Errorf("chapter not found")
+}
+
+func (r *Repository) EnableStoryAudio(_ context.Context, slug string) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	story, ok := r.stories[slug]
+	if !ok {
+		return 0, fmt.Errorf("story not found")
+	}
+	created := 0
+	for _, chapter := range story.Chapters {
+		exists := false
+		for _, track := range story.AudioTracks {
+			if track.ChapterSlug == chapter.Slug {
+				exists = true
+				break
+			}
+		}
+		if exists {
+			continue
+		}
+		duration := chapter.WordCount * 4 / 10
+		if duration < 1 {
+			duration = 1
+		}
+		story.AudioTracks = append(story.AudioTracks, domain.AudioTrack{
+			ID: fmt.Sprintf("%s-audio-%d", slug, chapter.Number), ChapterSlug: chapter.Slug, Title: chapter.Title, DurationSeconds: duration, Sequence: chapter.Number,
+		})
+		created++
+	}
+	story.HasAudio = true
+	r.stories[slug] = story
+	return created, nil
 }
 
 func (r *Repository) CreateAudioTrack(_ context.Context, storySlug, chapterSlug, title string, durationSeconds int) (domain.AudioTrack, error) {
@@ -539,5 +637,351 @@ func (r *Repository) SetCommentStatus(_ context.Context, commentID int64, status
 	return fmt.Errorf("comment not found")
 }
 
+func (r *Repository) SetUserRole(_ context.Context, email string, role string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.byEmail[email]
+	if !ok {
+		return fmt.Errorf("user not found")
+	}
+	user := r.users[id]
+	user.Role = role
+	r.users[id] = user
+	return nil
+}
+
 var _ AccountStore = (*Repository)(nil)
+
+// AdminStore stubs for memory Repository
+func (r *Repository) ListAdminStories(_ context.Context, filter domain.AdminStoryFilter) (domain.AdminStoryList, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	items := make([]domain.AdminStorySummary, 0, len(r.stories))
+	for _, s := range r.stories {
+		if filter.Visibility == "deleted" && s.DeletedAt == nil {
+			continue
+		}
+		if filter.Visibility != "deleted" && s.DeletedAt != nil {
+			continue
+		}
+		items = append(items, domain.AdminStorySummary{
+			Slug:          s.Slug,
+			Title:         s.Title,
+			Status:        s.Status,
+			Visibility:    s.Visibility,
+			TotalChapters: len(s.Chapters),
+			DeletedAt:     s.DeletedAt,
+		})
+	}
+	return domain.AdminStoryList{
+		Items:      items,
+		Total:      len(items),
+		Page:       1,
+		Limit:      10,
+		TotalPages: 1,
+	}, nil
+}
+
+func (r *Repository) GetAdminStory(_ context.Context, slug string) (domain.AdminStoryDetail, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	s, ok := r.stories[slug]
+	if !ok {
+		return domain.AdminStoryDetail{}, false, nil
+	}
+	return domain.AdminStoryDetail{
+		AdminStorySummary: domain.AdminStorySummary{
+			Slug:        s.Slug,
+			Title:       s.Title,
+			Description: s.Description,
+			Author:      s.Author.Name,
+			Status:      s.Status,
+			Visibility:  s.Visibility,
+			DeletedAt:   s.DeletedAt,
+		},
+	}, true, nil
+}
+
+func (r *Repository) CreateAdminStory(_ context.Context, input domain.AdminStoryInput, _ *int64) (domain.AdminStoryDetail, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := domain.Story{
+		Slug:        input.Slug,
+		Title:       input.Title,
+		Description: input.Description,
+		Author:      domain.Taxonomy{Name: input.AuthorName},
+		Status:      input.Status,
+		Visibility:  input.Visibility,
+	}
+	r.stories[s.Slug] = s
+	return domain.AdminStoryDetail{
+		AdminStorySummary: domain.AdminStorySummary{
+			Slug:        s.Slug,
+			Title:       s.Title,
+			Description: s.Description,
+			Author:      s.Author.Name,
+			Status:      s.Status,
+			Visibility:  s.Visibility,
+		},
+	}, nil
+}
+
+func (r *Repository) UpdateAdminStory(_ context.Context, slug string, input domain.AdminStoryInput, _ *int64) (domain.AdminStoryDetail, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stories[slug]
+	if !ok {
+		return domain.AdminStoryDetail{}, fmt.Errorf("story not found")
+	}
+	if input.Title != "" {
+		s.Title = input.Title
+	}
+	if input.Description != "" {
+		s.Description = input.Description
+	}
+	if input.Status != "" {
+		s.Status = input.Status
+	}
+	if input.Visibility != "" {
+		s.Visibility = input.Visibility
+	}
+	r.stories[slug] = s
+	return domain.AdminStoryDetail{
+		AdminStorySummary: domain.AdminStorySummary{
+			Slug:        s.Slug,
+			Title:       s.Title,
+			Description: s.Description,
+			Author:      s.Author.Name,
+			Status:      s.Status,
+			Visibility:  s.Visibility,
+		},
+	}, nil
+}
+
+func (r *Repository) DeleteAdminStory(_ context.Context, slug string, _ *int64, _ string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stories[slug]
+	if !ok {
+		return fmt.Errorf("story not found")
+	}
+	now := time.Now()
+	s.DeletedAt = &now
+	r.stories[slug] = s
+	return nil
+}
+
+func (r *Repository) RestoreAdminStory(_ context.Context, slug string, _ *int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stories[slug]
+	if !ok {
+		return fmt.Errorf("story not found")
+	}
+	s.DeletedAt = nil
+	r.stories[slug] = s
+	return nil
+}
+
+func (r *Repository) ListAdminChapters(_ context.Context, storySlug string, _ domain.AdminChapterFilter) (domain.AdminChapterList, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	s, ok := r.stories[storySlug]
+	if !ok {
+		return domain.AdminChapterList{}, fmt.Errorf("story not found")
+	}
+	items := make([]domain.AdminChapterSummary, 0, len(s.Chapters))
+	for _, ch := range s.Chapters {
+		items = append(items, domain.AdminChapterSummary{
+			Number:     float64(ch.Number),
+			Slug:       ch.Slug,
+			Title:      ch.Title,
+			WordCount:  ch.WordCount,
+			Visibility: ch.Visibility,
+		})
+	}
+	return domain.AdminChapterList{
+		Items:      items,
+		Total:      len(items),
+		Page:       1,
+		Limit:      20,
+		TotalPages: 1,
+	}, nil
+}
+
+func (r *Repository) GetAdminChapter(_ context.Context, storySlug, chapterSlug string) (domain.AdminChapterDetail, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	s, ok := r.stories[storySlug]
+	if !ok {
+		return domain.AdminChapterDetail{}, false, nil
+	}
+	for _, ch := range s.Chapters {
+		if ch.Slug == chapterSlug {
+			return domain.AdminChapterDetail{
+				AdminChapterSummary: domain.AdminChapterSummary{
+					Number:     float64(ch.Number),
+					Slug:       ch.Slug,
+					Title:      ch.Title,
+					WordCount:  ch.WordCount,
+					Visibility: ch.Visibility,
+				},
+				ContentBody: ch.Content,
+			}, true, nil
+		}
+	}
+	return domain.AdminChapterDetail{}, false, nil
+}
+
+func (r *Repository) CreateAdminChapter(_ context.Context, storySlug string, input domain.AdminChapterInput, _ *int64) (domain.AdminChapterSummary, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stories[storySlug]
+	if !ok {
+		return domain.AdminChapterSummary{}, fmt.Errorf("story not found")
+	}
+	wordCount := input.WordCount
+	if wordCount == 0 && input.Content != "" {
+		wordCount = len(strings.Fields(input.Content))
+	}
+	var pubAt *time.Time
+	var chapterPubAt time.Time
+	if input.Visibility == "public" {
+		now := time.Now()
+		pubAt = &now
+		chapterPubAt = now
+	}
+	ch := domain.Chapter{
+		StorySlug:   storySlug,
+		Number:      int(input.Number),
+		Slug:        input.Slug,
+		Title:       input.Title,
+		Content:     input.Content,
+		WordCount:   wordCount,
+		Visibility:  input.Visibility,
+		PublishedAt: chapterPubAt,
+	}
+	s.Chapters = append(s.Chapters, ch)
+	r.stories[storySlug] = s
+	return domain.AdminChapterSummary{
+		Number:      float64(ch.Number),
+		Slug:        ch.Slug,
+		Title:       ch.Title,
+		WordCount:   ch.WordCount,
+		Visibility:  ch.Visibility,
+		PublishedAt: pubAt,
+	}, nil
+}
+
+func (r *Repository) UpdateAdminChapter(_ context.Context, storySlug, chapterSlug string, input domain.AdminChapterInput, _ *int64) (domain.AdminChapterSummary, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stories[storySlug]
+	if !ok {
+		return domain.AdminChapterSummary{}, fmt.Errorf("story not found")
+	}
+	for i, ch := range s.Chapters {
+		if ch.Slug == chapterSlug {
+			if input.Title != "" {
+				ch.Title = input.Title
+			}
+			if input.Content != "" {
+				ch.Content = input.Content
+				ch.WordCount = len(strings.Fields(input.Content))
+			}
+			if input.Visibility != "" {
+				ch.Visibility = input.Visibility
+			}
+			s.Chapters[i] = ch
+			r.stories[storySlug] = s
+			return domain.AdminChapterSummary{
+				Number:     float64(ch.Number),
+				Slug:       ch.Slug,
+				Title:      ch.Title,
+				WordCount:  ch.WordCount,
+				Visibility: ch.Visibility,
+			}, nil
+		}
+	}
+	return domain.AdminChapterSummary{}, fmt.Errorf("chapter not found")
+}
+
+func (r *Repository) DeleteAdminChapter(_ context.Context, storySlug, chapterSlug string, _ *int64, _ string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stories[storySlug]
+	if !ok {
+		return fmt.Errorf("story not found")
+	}
+	for i, ch := range s.Chapters {
+		if ch.Slug == chapterSlug {
+			s.Chapters = append(s.Chapters[:i], s.Chapters[i+1:]...)
+			r.stories[storySlug] = s
+			return nil
+		}
+	}
+	return fmt.Errorf("chapter not found")
+}
+
+func (r *Repository) BulkAdminChapters(_ context.Context, _ string, _ domain.AdminBulkChapterInput, _ *int64) (int, error) {
+	return 0, nil
+}
+
+func (r *Repository) ListAdminComments(_ context.Context, _ domain.AdminCommentFilter) (domain.AdminCommentList, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	items := make([]domain.AdminCommentItem, 0, len(r.comments))
+	for _, c := range r.comments {
+		items = append(items, domain.AdminCommentItem{
+			ID:        c.ID,
+			StorySlug: c.StorySlug,
+			Body:      c.Body,
+			Status:    c.Status,
+			CreatedAt: c.CreatedAt,
+		})
+	}
+	return domain.AdminCommentList{
+		Items:      items,
+		Total:      len(items),
+		Page:       1,
+		Limit:      20,
+		TotalPages: 1,
+	}, nil
+}
+
+func (r *Repository) SetCommentStatusWithAudit(_ context.Context, commentID int64, status string, _ *int64, _ string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.comments {
+		if r.comments[i].ID == commentID {
+			r.comments[i].Status = status
+			return nil
+		}
+	}
+	return domain.ErrNotFound
+}
+
+func (r *Repository) ListGenres(_ context.Context) ([]domain.Genre, error) {
+	return nil, nil
+}
+
+func (r *Repository) ListAuthors(_ context.Context) ([]domain.Author, error) {
+	return nil, nil
+}
+
+func (r *Repository) GetDashboardStats(_ context.Context) (domain.AdminDashboardStats, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	totalChapters := int64(0)
+	for _, s := range r.stories {
+		totalChapters += int64(len(s.Chapters))
+	}
+	return domain.AdminDashboardStats{
+		TotalStories:    int64(len(r.stories)),
+		TotalChapters:   totalChapters,
+		TotalUsers:      int64(len(r.users)),
+		PendingComments: 0,
+	}, nil
+}
+
 var _ AdminStore = (*Repository)(nil)

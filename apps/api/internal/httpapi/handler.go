@@ -350,7 +350,7 @@ func (h *Handler) handleAuth(writer http.ResponseWriter, request *http.Request, 
 			return
 		}
 		token := newRequestID() + newRequestID()
-		setCookie(writer, service.CSRFTokenCookie, token, false, 3600, h.appEnv)
+		h.setCookie(writer, request, service.CSRFTokenCookie, token, false, 3600)
 		writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]string{"csrfToken": token}})
 		return
 	}
@@ -393,8 +393,8 @@ func (h *Handler) handleAuth(writer http.ResponseWriter, request *http.Request, 
 			handleServiceError(writer, requestID, err)
 			return
 		}
-		setCookie(writer, service.SessionCookie, token, true, 30*24*3600, h.appEnv)
-		setCSRF(writer, h.appEnv)
+		h.setCookie(writer, request, service.SessionCookie, token, true, 30*24*3600)
+		h.setCSRF(writer, request)
 		writeJSON(writer, http.StatusOK, map[string]any{"data": user})
 		return
 	}
@@ -406,7 +406,7 @@ func (h *Handler) handleAuth(writer http.ResponseWriter, request *http.Request, 
 			handleServiceError(writer, requestID, err)
 			return
 		}
-		setCookie(writer, service.SessionCookie, "", true, -1, h.appEnv)
+		h.setCookie(writer, request, service.SessionCookie, "", true, -1)
 		writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]bool{"loggedOut": true}})
 		return
 	}
@@ -762,139 +762,6 @@ func chapterNumber(story domain.StoryDetail, slug string) int {
 	return 0
 }
 
-func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request, requestID string, parts []string) {
-	if h.admin == nil {
-		writeError(writer, requestID, http.StatusServiceUnavailable, "ADMIN_UNAVAILABLE", "Admin operations are unavailable", nil)
-		return
-	}
-	if !h.requireCSRF(writer, request, requestID) {
-		return
-	}
-	user, err := h.currentUser(request)
-	if err != nil {
-		handleServiceError(writer, requestID, err)
-		return
-	}
-	if user == nil || (user.Role != "admin" && user.Role != "editor" && user.Role != "moderator") {
-		writeError(writer, requestID, http.StatusForbidden, "FORBIDDEN", "Insufficient permissions", nil)
-		return
-	}
-	if len(parts) == 3 && parts[0] == "stories" && parts[2] == "chapters" && request.Method == http.MethodPost {
-		var payload struct {
-			Number      int       `json:"number"`
-			Slug        string    `json:"slug"`
-			Title       string    `json:"title"`
-			Content     string    `json:"content"`
-			WordCount   int       `json:"wordCount"`
-			PublishedAt time.Time `json:"publishedAt"`
-		}
-		if !decodeJSON(writer, request, requestID, &payload) {
-			return
-		}
-		if payload.Number < 1 || payload.Slug == "" || payload.Title == "" || payload.Content == "" {
-			writeError(writer, requestID, http.StatusBadRequest, "INVALID_CHAPTER", "Chapter number, slug, title and content are required", nil)
-			return
-		}
-		if payload.WordCount == 0 {
-			payload.WordCount = len([]rune(payload.Content))
-		}
-		if payload.PublishedAt.IsZero() {
-			payload.PublishedAt = time.Now().UTC()
-		}
-		result, err := h.admin.CreateChapter(request.Context(), parts[1], domain.Chapter{Number: payload.Number, Slug: payload.Slug, Title: payload.Title, Content: payload.Content, WordCount: payload.WordCount, PublishedAt: payload.PublishedAt})
-		if err != nil {
-			handleServiceError(writer, requestID, err)
-			return
-		}
-		h.invalidateStory(request.Context(), parts[1])
-		writeJSON(writer, http.StatusCreated, map[string]any{"data": result})
-		return
-	}
-	if len(parts) == 3 && parts[0] == "stories" && parts[2] == "audio" && request.Method == http.MethodPost {
-		var payload struct {
-			ChapterSlug     string `json:"chapterSlug"`
-			Title           string `json:"title"`
-			DurationSeconds int    `json:"durationSeconds"`
-		}
-		if !decodeJSON(writer, request, requestID, &payload) {
-			return
-		}
-		if payload.ChapterSlug == "" || payload.Title == "" {
-			writeError(writer, requestID, http.StatusBadRequest, "INVALID_AUDIO", "Chapter slug and title are required", nil)
-			return
-		}
-		track, err := h.admin.CreateAudioTrack(request.Context(), parts[1], payload.ChapterSlug, payload.Title, payload.DurationSeconds)
-		if err != nil {
-			handleServiceError(writer, requestID, err)
-			return
-		}
-		h.invalidateStory(request.Context(), parts[1])
-		writeJSON(writer, http.StatusCreated, map[string]any{"data": track})
-		return
-	}
-	if len(parts) == 3 && parts[0] == "stories" && parts[2] == "visibility" && request.Method == http.MethodPatch {
-		var payload struct {
-			Visibility string `json:"visibility"`
-		}
-		if !decodeJSON(writer, request, requestID, &payload) {
-			return
-		}
-		if payload.Visibility != "draft" && payload.Visibility != "public" && payload.Visibility != "hidden" {
-			writeError(writer, requestID, http.StatusBadRequest, "INVALID_VISIBILITY", "Visibility is invalid", nil)
-			return
-		}
-		if err := h.admin.SetStoryVisibility(request.Context(), parts[1], payload.Visibility); err != nil {
-			handleServiceError(writer, requestID, err)
-			return
-		}
-		h.invalidateStory(request.Context(), parts[1])
-		writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]bool{"updated": true}})
-		return
-	}
-	if len(parts) == 1 && parts[0] == "stories" && request.Method == http.MethodPost {
-		var payload domain.Story
-		if !decodeJSON(writer, request, requestID, &payload) {
-			return
-		}
-		if payload.Slug == "" || payload.Title == "" {
-			writeError(writer, requestID, http.StatusBadRequest, "INVALID_STORY", "Slug and title are required", nil)
-			return
-		}
-		result, err := h.admin.CreateStory(request.Context(), payload)
-		if err != nil {
-			handleServiceError(writer, requestID, err)
-			return
-		}
-		h.invalidateAll(request.Context())
-		writeJSON(writer, http.StatusCreated, map[string]any{"data": result})
-		return
-	}
-	if len(parts) == 2 && parts[0] == "comments" && request.Method == http.MethodPatch {
-		commentID, parseErr := strconv.ParseInt(parts[1], 10, 64)
-		if parseErr != nil {
-			writeError(writer, requestID, http.StatusBadRequest, "INVALID_COMMENT_ID", "Comment id is invalid", nil)
-			return
-		}
-		var payload struct {
-			Status string `json:"status"`
-		}
-		if !decodeJSON(writer, request, requestID, &payload) {
-			return
-		}
-		if payload.Status != "approved" && payload.Status != "rejected" && payload.Status != "deleted" {
-			writeError(writer, requestID, http.StatusBadRequest, "INVALID_COMMENT_STATUS", "Comment status is invalid", nil)
-			return
-		}
-		if err := h.admin.SetCommentStatus(request.Context(), commentID, payload.Status); err != nil {
-			handleServiceError(writer, requestID, err)
-			return
-		}
-		writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]bool{"updated": true}})
-		return
-	}
-	writeError(writer, requestID, http.StatusNotFound, "ROUTE_NOT_FOUND", "Route not found", nil)
-}
-
 func (h *Handler) invalidateStory(ctx context.Context, slug string) {
 	if h.cacheInvalidator != nil {
 		if err := h.cacheInvalidator.InvalidateStory(ctx, slug); err != nil && h.onCacheError != nil {
@@ -947,7 +814,7 @@ func (h *Handler) ensureDevice(writer http.ResponseWriter, request *http.Request
 		return cookie.Value
 	}
 	deviceID := newRequestID() + newRequestID()
-	setCookie(writer, service.DeviceCookie, deviceID, false, 365*24*3600, h.appEnv)
+	h.setCookie(writer, request, service.DeviceCookie, deviceID, false, 365*24*3600)
 	return deviceID
 }
 
@@ -988,13 +855,23 @@ func sessionToken(request *http.Request) string {
 	return cookie.Value
 }
 
-func setCSRF(writer http.ResponseWriter, appEnv string) {
-	setCookie(writer, service.CSRFTokenCookie, newRequestID()+newRequestID(), false, 3600, appEnv)
+func (h *Handler) setCSRF(writer http.ResponseWriter, request *http.Request) {
+	h.setCookie(writer, request, service.CSRFTokenCookie, newRequestID()+newRequestID(), false, 3600)
 }
 
-func setCookie(writer http.ResponseWriter, name, value string, httpOnly bool, maxAge int, appEnv string) {
-	secure := appEnv == "production"
+func (h *Handler) setCookie(writer http.ResponseWriter, request *http.Request, name, value string, httpOnly bool, maxAge int) {
+	secure := h.appEnv == "production" && isSecureRequest(request)
 	http.SetCookie(writer, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: httpOnly, Secure: secure, SameSite: http.SameSiteLaxMode})
+}
+
+func isSecureRequest(request *http.Request) bool {
+	if request == nil {
+		return false
+	}
+	if request.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(request.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 func decodeJSON(writer http.ResponseWriter, request *http.Request, requestID string, target any) bool {

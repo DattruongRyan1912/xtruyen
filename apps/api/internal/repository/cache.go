@@ -60,6 +60,10 @@ func (c *StoryCache) AllStories(ctx context.Context) ([]domain.Story, error) {
 	return stories, nil
 }
 
+func (c *StoryCache) ChapterBody(ctx context.Context, storySlug, chapterSlug string) (string, error) {
+	return c.inner.ChapterBody(ctx, storySlug, chapterSlug)
+}
+
 func (c *StoryCache) GetStory(ctx context.Context, slug string) (domain.Story, bool, error) {
 	key := "xtruyen:catalog:story:" + slug
 	if payload, err := c.client.Get(ctx, key).Bytes(); err == nil {

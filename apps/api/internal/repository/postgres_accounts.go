@@ -403,6 +403,65 @@ func (p *Postgres) CreateChapter(ctx context.Context, storySlug string, chapter 
 	return domain.ChapterSummary{ID: fmt.Sprintf("%d", chapterID), Number: chapter.Number, Slug: chapter.Slug, Title: chapter.Title, WordCount: chapter.WordCount, PublishedAt: chapter.PublishedAt}, nil
 }
 
+func (p *Postgres) SetChapterVisibility(ctx context.Context, storySlug, chapterSlug, visibility string) error {
+	result, err := p.pool.Exec(ctx, `
+		UPDATE chapters AS c
+		SET visibility = $3,
+			published_at = CASE WHEN $3 = 'public' AND c.published_at IS NULL THEN now() ELSE c.published_at END,
+			updated_at = now()
+		FROM stories AS s
+		WHERE c.story_id = s.id AND s.slug = $1 AND c.slug = $2`, storySlug, chapterSlug, visibility)
+	if err != nil {
+		return fmt.Errorf("set chapter visibility: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("chapter not found")
+	}
+	_ = p.recordAudit(ctx, "chapter.visibility_changed", "chapter", storySlug+"/"+chapterSlug)
+	return nil
+}
+
+func (p *Postgres) EnableStoryAudio(ctx context.Context, slug string) (int, error) {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin enable audio: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var storyID int64
+	if err := tx.QueryRow(ctx, `SELECT id FROM stories WHERE slug = $1`, slug).Scan(&storyID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, fmt.Errorf("story not found")
+		}
+		return 0, fmt.Errorf("resolve story: %w", err)
+	}
+	var tagID int64
+	if err := tx.QueryRow(ctx, `INSERT INTO tags (slug, name) VALUES ('audio', 'Audio') ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name RETURNING id`).Scan(&tagID); err != nil {
+		return 0, fmt.Errorf("upsert audio tag: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO story_tags (story_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, storyID, tagID); err != nil {
+		return 0, fmt.Errorf("attach audio tag: %w", err)
+	}
+	result, err := tx.Exec(ctx, `
+		INSERT INTO audio_tracks (story_id, chapter_id, title, media_key, duration_ms, sequence, status)
+		SELECT s.id, c.id, c.title, s.slug || '/' || c.slug, GREATEST(c.word_count::bigint * 400, 1000), c.number::int, 'ready'
+		FROM stories s
+		JOIN chapters c ON c.story_id = s.id
+		WHERE s.id = $1 AND c.visibility = 'public'
+		ON CONFLICT (story_id, sequence) DO UPDATE SET chapter_id = EXCLUDED.chapter_id, title = EXCLUDED.title,
+		 media_key = EXCLUDED.media_key, duration_ms = EXCLUDED.duration_ms, status = 'ready'`, storyID)
+	if err != nil {
+		return 0, fmt.Errorf("enable audio tracks: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE stories SET has_audio = true, updated_at = now() WHERE id = $1`, storyID); err != nil {
+		return 0, fmt.Errorf("mark story audio: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit enable audio: %w", err)
+	}
+	_ = p.recordAudit(ctx, "story.audio_enabled", "story", slug)
+	return int(result.RowsAffected()), nil
+}
+
 func (p *Postgres) CreateAudioTrack(ctx context.Context, storySlug, chapterSlug, title string, durationSeconds int) (domain.AudioTrack, error) {
 	var track domain.AudioTrack
 	var sequence int

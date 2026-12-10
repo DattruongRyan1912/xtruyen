@@ -99,7 +99,7 @@ func SeedSynthetic(ctx context.Context, pool *pgxpool.Pool) (int, int, error) {
 		for chapterNumber := 1; chapterNumber <= chapterTotal; chapterNumber++ {
 			chapterSlug := "chuong-" + strconv.Itoa(chapterNumber)
 			chapterTitle := "Chương " + strconv.Itoa(chapterNumber) + " — Dữ liệu synthetic"
-			content := "Đây là nội dung synthetic của " + title + ", " + chapterTitle + ". Nội dung chỉ phục vụ kiểm thử hiển thị, phân trang, điều hướng và khôi phục tiến độ đọc."
+			content := syntheticChapterContent(title, chapterTitle, hasAudio)
 			var chapterID int64
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO chapters (story_id, number, slug, title, content_body, word_count, visibility, published_at, updated_at)
@@ -127,4 +127,12 @@ func SeedSynthetic(ctx context.Context, pool *pgxpool.Pool) (int, int, error) {
 		return 0, 0, fmt.Errorf("commit synthetic seed: %w", err)
 	}
 	return storyCount, chapterCount, nil
+}
+
+func syntheticChapterContent(title, chapterTitle string, audio bool) string {
+	base := "Đây là nội dung synthetic của " + title + ", " + chapterTitle + "."
+	if !audio {
+		return base + " Nội dung chỉ phục vụ kiểm thử hiển thị, phân trang, điều hướng và khôi phục tiến độ đọc."
+	}
+	return base + " Buổi tối trên triền núi, gió thổi qua rừng thông và mang theo mùi đất ẩm. Người kể chuyện chậm rãi bước trên lối đá, nhớ lại lời hẹn cũ và những trang chưa viết. Ánh đèn cuối đường vừa đủ để nhận ra lối về. Nội dung chỉ phục vụ kiểm thử audio, hiển thị, phân trang, điều hướng và khôi phục tiến độ đọc."
 }

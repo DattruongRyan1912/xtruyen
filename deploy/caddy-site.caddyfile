@@ -1,0 +1,12 @@
+xtruyen.truongquocdat.id.vn {
+	encode zstd gzip
+	@api path /v1* /healthz /readyz
+	reverse_proxy @api 172.18.0.1:18111 {
+		transport http {
+			read_timeout 180s
+			write_timeout 180s
+			response_header_timeout 180s
+		}
+	}
+	reverse_proxy 172.18.0.1:18110
+}

@@ -10,6 +10,7 @@ import (
 type StoryStore interface {
 	AllStories(context.Context) ([]domain.Story, error)
 	GetStory(context.Context, string) (domain.Story, bool, error)
+	ChapterBody(context.Context, string, string) (string, error)
 }
 
 type CacheInvalidator interface {
@@ -47,4 +48,29 @@ type AdminStore interface {
 	CreateChapter(context.Context, string, domain.Chapter) (domain.ChapterSummary, error)
 	CreateAudioTrack(context.Context, string, string, string, int) (domain.AudioTrack, error)
 	SetCommentStatus(context.Context, int64, string) error
+
+	// Editorial & Story Operations
+	ListAdminStories(context.Context, domain.AdminStoryFilter) (domain.AdminStoryList, error)
+	GetAdminStory(context.Context, string) (domain.AdminStoryDetail, bool, error)
+	CreateAdminStory(context.Context, domain.AdminStoryInput, *int64) (domain.AdminStoryDetail, error)
+	UpdateAdminStory(context.Context, string, domain.AdminStoryInput, *int64) (domain.AdminStoryDetail, error)
+	DeleteAdminStory(context.Context, string, *int64, string) error
+	RestoreAdminStory(context.Context, string, *int64) error
+
+	// Chapter Operations
+	ListAdminChapters(context.Context, string, domain.AdminChapterFilter) (domain.AdminChapterList, error)
+	GetAdminChapter(context.Context, string, string) (domain.AdminChapterDetail, bool, error)
+	CreateAdminChapter(context.Context, string, domain.AdminChapterInput, *int64) (domain.AdminChapterSummary, error)
+	UpdateAdminChapter(context.Context, string, string, domain.AdminChapterInput, *int64) (domain.AdminChapterSummary, error)
+	DeleteAdminChapter(context.Context, string, string, *int64, string) error
+	BulkAdminChapters(context.Context, string, domain.AdminBulkChapterInput, *int64) (int, error)
+
+	// Comment & Community Moderation
+	ListAdminComments(context.Context, domain.AdminCommentFilter) (domain.AdminCommentList, error)
+	SetCommentStatusWithAudit(context.Context, int64, string, *int64, string) error
+
+	// Taxonomy & Dashboard
+	ListGenres(context.Context) ([]domain.Genre, error)
+	ListAuthors(context.Context) ([]domain.Author, error)
+	GetDashboardStats(context.Context) (domain.AdminDashboardStats, error)
 }

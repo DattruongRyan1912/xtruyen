@@ -18,14 +18,16 @@ type AudioTrack struct {
 }
 
 type Chapter struct {
-	ID          string    `json:"id"`
-	StorySlug   string    `json:"storySlug"`
-	Number      int       `json:"number"`
-	Slug        string    `json:"slug"`
-	Title       string    `json:"title"`
-	Content     string    `json:"content"`
-	WordCount   int       `json:"wordCount"`
-	PublishedAt time.Time `json:"publishedAt"`
+	ID          string     `json:"id"`
+	StorySlug   string     `json:"storySlug"`
+	Number      int        `json:"number"`
+	Slug        string     `json:"slug"`
+	Title       string     `json:"title"`
+	Content     string     `json:"content"`
+	WordCount   int        `json:"wordCount"`
+	Visibility  string     `json:"visibility,omitempty"`
+	PublishedAt time.Time  `json:"publishedAt"`
+	DeletedAt   *time.Time `json:"deletedAt,omitempty"`
 }
 
 type ChapterSummary struct {
@@ -44,17 +46,29 @@ type Story struct {
 	AlternativeTitle string
 	Description      string
 	CoverURL         string
+	CoverAlt         string
 	Author           Taxonomy
 	Status           string
+	Visibility       string
+	Featured         bool
+	Hot              bool
+	Recommended      bool
 	HasAudio         bool
 	PublishedAt      time.Time
 	UpdatedAt        time.Time
+	DeletedAt        *time.Time
+	DeletedBy        *int64
+	DeleteReason     string
 	Genres           []Taxonomy
 	Tags             []Taxonomy
 	Chapters         []Chapter
+	ChapterCount     int
 	AudioTracks      []AudioTrack
 	Rating           float64
 	Views            int
+	ViewCount        int64
+	RatingAverage    float64
+	RatingCount      int
 }
 
 type StorySummary struct {
