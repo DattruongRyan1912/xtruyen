@@ -1000,20 +1000,27 @@ async function runTests() {
           theme: document.documentElement.getAttribute('data-theme') || 'auto',
           textContrast: Number(ratio(textRgb, effectiveBg).toFixed(2)),
           mutedContrast: Number(ratio(mutedRgb, effectiveBg).toFixed(2)),
+          bodyColor: getComputedStyle(textEl).color,
+          mutedColor: getComputedStyle(mutedEl).color,
+          mutedTag: mutedEl?.tagName,
+          mutedClass: mutedEl?.className,
+          canvasStr,
+          washStr: getComputedStyle(washEl).backgroundColor,
         };
       })()`);
     };
 
     const wcag1 = await checkWcagContrast();
-    assert.ok(wcag1.textContrast >= 4.5, `WCAG AA failed for text (${wcag1.theme}): ${wcag1.textContrast}`);
-    assert.ok(wcag1.mutedContrast >= 4.5, `WCAG AA failed for muted (${wcag1.theme}): ${wcag1.mutedContrast}`);
+    assert.ok(wcag1.textContrast >= 4.5, `WCAG AA failed for text (${wcag1.theme}): ${JSON.stringify(wcag1)}`);
+    assert.ok(wcag1.mutedContrast >= 4.5, `WCAG AA failed for muted (${wcag1.theme}): ${JSON.stringify(wcag1)}`);
 
     await cdp.evaluate(`document.querySelector('.theme-toggle')?.click()`);
     await wait(950);
+    await cdp.evaluate(`Promise.all(document.getAnimations().map((a) => a.finished)).catch(() => {})`);
     const wcag2 = await checkWcagContrast();
     assert.notEqual(wcag2.theme, wcag1.theme);
-    assert.ok(wcag2.textContrast >= 4.5, `WCAG AA failed for text (${wcag2.theme}): ${wcag2.textContrast}`);
-    assert.ok(wcag2.mutedContrast >= 4.5, `WCAG AA failed for muted (${wcag2.theme}): ${wcag2.mutedContrast}`);
+    assert.ok(wcag2.textContrast >= 4.5, `WCAG AA failed for text (${wcag2.theme}): ${JSON.stringify(wcag2)}`);
+    assert.ok(wcag2.mutedContrast >= 4.5, `WCAG AA failed for muted (${wcag2.theme}): ${JSON.stringify(wcag2)}`);
 
     // Reduced-motion hides cursor lamp
     await cdp.send("Emulation.setEmulatedMedia", {
