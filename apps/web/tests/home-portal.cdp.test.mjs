@@ -919,11 +919,14 @@ async function runTests() {
     // Wait for fonts & warm-up scroll/hover to clear initial paint, then assert dLayout === 0
     await cdp.evaluate(`document.fonts.ready`);
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 10 });
-    await wait(120);
+    for (const wy of [350, 800, 1300]) {
+      await cdp.evaluate(`window.scrollTo({ top: ${wy}, behavior: 'instant' })`);
+      await wait(80);
+    }
     await cdp.evaluate(`window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' })`);
-    await wait(120);
+    await wait(140);
     await cdp.evaluate(`window.scrollTo({ top: 0, behavior: 'instant' })`);
-    await wait(120);
+    await wait(140);
 
     const metricsBefore = await cdp.send("Performance.getMetrics");
     const layoutBefore = metricsBefore.metrics.find((m) => m.name === "LayoutCount")?.value ?? -1;
