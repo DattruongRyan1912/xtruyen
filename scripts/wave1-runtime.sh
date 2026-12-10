@@ -333,12 +333,22 @@ console.log(alive.join(","));
   wait_http_ok "http://127.0.0.1:${API_PORT}/readyz" "wave1-api" 60
 
   if [[ "$MODE" == "full" ]]; then
+    API_INTERNAL_URL="http://127.0.0.1:${API_PORT}" \
+    NEXT_PUBLIC_SITE_URL="http://localhost:${WEB_PORT}" \
+    NEXT_PUBLIC_API_URL="${WAVE1_PUBLIC_API_URL:-}" \
+      pnpm --dir "$REPO_ROOT" --filter @xtruyen/web build >"$LOG_DIR/web-build.log" 2>&1
+
+    API_INTERNAL_URL="http://127.0.0.1:${API_PORT}" \
+    NEXT_PUBLIC_SITE_URL="http://localhost:${ADMIN_PORT}" \
+    NEXT_PUBLIC_API_URL="${WAVE1_PUBLIC_API_URL:-}" \
+      pnpm --dir "$REPO_ROOT" --filter @novellathai/admin build >"$LOG_DIR/admin-build.log" 2>&1
+
     PORT="$WEB_PORT" \
     HOSTNAME="127.0.0.1" \
     API_INTERNAL_URL="http://127.0.0.1:${API_PORT}" \
     NEXT_PUBLIC_SITE_URL="http://localhost:${WEB_PORT}" \
     NEXT_PUBLIC_API_URL="${WAVE1_PUBLIC_API_URL:-}" \
-      pnpm --dir "$REPO_ROOT" --filter @xtruyen/web exec next dev -H 127.0.0.1 -p "$WEB_PORT" >"$LOG_DIR/web.log" 2>&1 &
+      pnpm --dir "$REPO_ROOT" --filter @xtruyen/web exec next start -H 127.0.0.1 -p "$WEB_PORT" >"$LOG_DIR/web.log" 2>&1 &
     web_pid=$!
     pids_json="$(node -e 'const arr=JSON.parse(process.argv[1]); arr.push({name:"web",pid:Number(process.argv[2]),port:Number(process.argv[3])}); console.log(JSON.stringify(arr));' "$pids_json" "$web_pid" "$WEB_PORT")"
 
@@ -347,7 +357,7 @@ console.log(alive.join(","));
     API_INTERNAL_URL="http://127.0.0.1:${API_PORT}" \
     NEXT_PUBLIC_SITE_URL="http://localhost:${ADMIN_PORT}" \
     NEXT_PUBLIC_API_URL="${WAVE1_PUBLIC_API_URL:-}" \
-      pnpm --dir "$REPO_ROOT" --filter @novellathai/admin exec next dev -H 127.0.0.1 -p "$ADMIN_PORT" >"$LOG_DIR/admin.log" 2>&1 &
+      pnpm --dir "$REPO_ROOT" --filter @novellathai/admin exec next start -H 127.0.0.1 -p "$ADMIN_PORT" >"$LOG_DIR/admin.log" 2>&1 &
     admin_pid=$!
     pids_json="$(node -e 'const arr=JSON.parse(process.argv[1]); arr.push({name:"admin",pid:Number(process.argv[2]),port:Number(process.argv[3])}); console.log(JSON.stringify(arr));' "$pids_json" "$admin_pid" "$ADMIN_PORT")"
 
@@ -355,6 +365,7 @@ console.log(alive.join(","));
     wait_http_ok "http://127.0.0.1:${ADMIN_PORT}/login" "admin" 120
   fi
 
+  local cert_spki=""
   if [[ "$HTTPS_ENABLED" == "1" ]]; then
     https_pid="$(start_https_proxy)"
     pids_json="$(node -e 'const arr=JSON.parse(process.argv[1]); arr.push({name:"https-proxy",pid:Number(process.argv[2]),port:Number(process.argv[3])}); console.log(JSON.stringify(arr));' "$pids_json" "$https_pid" "$HTTPS_PORT")"
@@ -365,6 +376,7 @@ console.log(alive.join(","));
       sleep 0.25
     done
     kill -0 "$https_pid"
+    cert_spki="$(openssl x509 -in "$CERT_DIR/novellathai.test.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64)"
   fi
 
   trap - EXIT
@@ -447,10 +459,15 @@ const assert = require("node:assert/strict");
 ' "$api_base" "$WEB_PORT"
 
   if [[ "$MODE" == "full" ]]; then
+    local cert_spki=""
+    if [[ "$HTTPS_ENABLED" == "1" && -f "$CERT_DIR/novellathai.test.crt" ]]; then
+      cert_spki="$(openssl x509 -in "$CERT_DIR/novellathai.test.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64)"
+    fi
     API_BASE_URL="$api_base" \
     WEB_BASE_URL="http://localhost:${WEB_PORT}" \
     ADMIN_BASE_URL="http://localhost:${ADMIN_PORT}" \
     HTTPS_PROXY_PORT="$([[ "$HTTPS_ENABLED" == "1" ]] && echo "$HTTPS_PORT" || echo "")" \
+    HTTPS_TLS_SPKI="$cert_spki" \
     WAVE1_FIXTURE_PASSWORD="$FIXTURE_PASSWORD" \
       node --test "$REPO_ROOT/scripts/wave1-integration.cdp.test.mjs"
   fi

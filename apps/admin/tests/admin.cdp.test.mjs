@@ -758,8 +758,18 @@ async function launchBrowser() {
 }
 
 async function startAdminServer(apiInternalUrl) {
+  const { execFileSync } = await import("node:child_process");
   const nextBin = path.join(adminRoot, "node_modules/.bin/next");
-  const proc = spawn(nextBin, ["dev", "-H", "127.0.0.1", "-p", String(ADMIN_PORT)], {
+  execFileSync(nextBin, ["build"], {
+    cwd: adminRoot,
+    env: {
+      ...process.env,
+      API_INTERNAL_URL: apiInternalUrl,
+      NEXT_PUBLIC_WEB_URL: "http://127.0.0.1:6300",
+    },
+    stdio: "pipe",
+  });
+  const proc = spawn(nextBin, ["start", "-H", "127.0.0.1", "-p", String(ADMIN_PORT)], {
     cwd: adminRoot,
     detached: true,
     env: {
@@ -919,7 +929,10 @@ async function setViewport(cdp, width, height) {
   await wait(200);
 }
 
-async function measureLayoutShift(cdp) {
+async function measureLayoutMetrics(cdp) {
+  await cdp.send("Performance.enable");
+  await cdp.evaluate("document.fonts.ready");
+  // Warm up layout & install CLS observer
   await cdp.evaluate(`(() => {
     window.__clsScore = 0;
     if (!window.__clsObserver) {
@@ -930,11 +943,40 @@ async function measureLayoutShift(cdp) {
           }
         }
       });
-      window.__clsObserver.observe({ type: "layout-shift", buffered: true });
+      window.__clsObserver.observe({ type: "layout-shift", buffered: false });
     }
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" });
+    window.scrollTo({ top: 0, behavior: "instant" });
   })()`);
-  await wait(400);
-  return await cdp.evaluate(`window.__clsScore || 0`);
+  await wait(200);
+
+  const metricsBefore = await cdp.send("Performance.getMetrics");
+  const layoutBefore = metricsBefore.metrics.find((m) => m.name === "LayoutCount")?.value ?? 0;
+
+  // Dispatch real scroll & pointer hover over Studio nav/action controls
+  await cdp.evaluate("window.scrollTo({ top: 240, behavior: 'instant' })");
+  await wait(80);
+  const hoverTargets = await cdp.evaluate(`(() => {
+    return Array.from(document.querySelectorAll(".studio-nav a, .studio-btn"))
+      .slice(0, 3)
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      });
+  })()`);
+  for (const pt of hoverTargets) {
+    if (pt.x > 0 && pt.y > 0) {
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y });
+      await wait(60);
+    }
+  }
+  await cdp.evaluate("window.scrollTo({ top: 0, behavior: 'instant' })");
+  await wait(120);
+
+  const metricsAfter = await cdp.send("Performance.getMetrics");
+  const layoutAfter = metricsAfter.metrics.find((m) => m.name === "LayoutCount")?.value ?? 0;
+  const cls = await cdp.evaluate(`window.__clsScore || 0`);
+  return { dLayout: layoutAfter - layoutBefore, cls };
 }
 
 async function run() {
@@ -1196,8 +1238,9 @@ async function run() {
         metrics.scrollW <= metrics.innerW,
         `B14 horizontal overflow at ${w}x${h}: scrollWidth=${metrics.scrollW} > innerWidth=${metrics.innerW}`
       );
-      const cls = await measureLayoutShift(cdp);
-      assert.equal(cls, 0, `B14 expected CLS/dLayout === 0 at ${w}x${h}, got ${cls}`);
+      const layoutMetrics = await measureLayoutMetrics(cdp);
+      assert.equal(layoutMetrics.dLayout, 0, `B14 expected Performance.LayoutCount dLayout === 0 at ${w}x${h}, got ${layoutMetrics.dLayout}`);
+      assert.equal(layoutMetrics.cls, 0, `B14 expected CLS === 0 at ${w}x${h}, got ${layoutMetrics.cls}`);
     }
 
     // Mobile drawer interaction at 390x844

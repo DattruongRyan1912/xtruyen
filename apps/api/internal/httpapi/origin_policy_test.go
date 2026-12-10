@@ -233,4 +233,62 @@ func TestHandlerMultiOriginCORSAndMutationOriginEnforcement(t *testing.T) {
 			t.Fatalf("ACAO = %q", got)
 		}
 	})
+
+	t.Run("C03: negative and unauthenticated positive preflight matrix", func(t *testing.T) {
+		// Unauthenticated allowed preflight succeeds with 204
+		okReq := httptest.NewRequest(http.MethodOptions, "/v1/admin/stories", nil)
+		okReq.Header.Set("Origin", "https://admin.novellathai.com")
+		okReq.Header.Set("Access-Control-Request-Method", "POST")
+		okReq.Header.Set("Access-Control-Request-Headers", "Content-Type, X-CSRF-Token")
+		okRec := httptest.NewRecorder()
+		handler.ServeHTTP(okRec, okReq)
+		if okRec.Code != http.StatusNoContent {
+			t.Fatalf("allowed preflight status = %d, want 204", okRec.Code)
+		}
+		if got := okRec.Header().Get("Access-Control-Allow-Origin"); got != "https://admin.novellathai.com" {
+			t.Fatalf("allowed preflight ACAO = %q", got)
+		}
+
+		// Forbidden origin on OPTIONS must fail closed without ACAO and zero side effects
+		for _, badOrigin := range []string{"", "https://evilnovellathai.com", "null"} {
+			req := httptest.NewRequest(http.MethodOptions, "/v1/auth/register", nil)
+			if badOrigin != "" {
+				req.Header.Set("Origin", badOrigin)
+			}
+			req.Header.Set("Access-Control-Request-Method", "POST")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("badOrigin %q OPTIONS status = %d, want 403", badOrigin, rec.Code)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+				t.Fatalf("badOrigin %q leaked ACAO=%q", badOrigin, got)
+			}
+		}
+
+		// Disallowed Access-Control-Request-Method must be rejected even from allowed Origin
+		for _, badMethod := range []string{"TRACE", "CONNECT", "MKCOL", "get"} {
+			req := httptest.NewRequest(http.MethodOptions, "/v1/admin/stories", nil)
+			req.Header.Set("Origin", "https://admin.novellathai.com")
+			req.Header.Set("Access-Control-Request-Method", badMethod)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("badMethod %q OPTIONS status = %d, want 403", badMethod, rec.Code)
+			}
+		}
+
+		// Disallowed Access-Control-Request-Headers must be rejected even from allowed Origin
+		for _, badHeader := range []string{"X-Evil-Header", "Content-Type, X-Bypass"} {
+			req := httptest.NewRequest(http.MethodOptions, "/v1/admin/stories", nil)
+			req.Header.Set("Origin", "https://admin.novellathai.com")
+			req.Header.Set("Access-Control-Request-Method", "POST")
+			req.Header.Set("Access-Control-Request-Headers", badHeader)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("badHeader %q OPTIONS status = %d, want 403", badHeader, rec.Code)
+			}
+		}
+	})
 }

@@ -264,7 +264,7 @@ async function runTests() {
       };
     })()`);
 
-    assert.equal(catalogAudit.lang, "th");
+    assert.equal(catalogAudit.lang, "th-TH");
     assert.equal(catalogAudit.hasXtruyen, false, "Catalog must not mention XTruyen");
     assert.equal(catalogAudit.hasThai, true, "Catalog must render Thai copy");
     assert.ok(catalogAudit.jsonLdTypes.includes("BreadcrumbList"), "Catalog must emit BreadcrumbList JSON-LD");
@@ -283,7 +283,10 @@ async function runTests() {
       "/demo/",
     ];
 
-    // 2. Responsive & Brand Audit across 1440x900, 768x1024, 390x844
+    const VIETNAMESE_CHAR_RE_SRC =
+      "[ăâêôơưđàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵĂÂÊÔƠƯĐÀÁẢÃẠẰẮẲẴẶẦẤẨẪẬÈÉẺẼẸỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌỒỐỔỖỘỜỚỞỠỢÙÚỦŨỤỪỨỬỮỰỲÝỶỸỴ]";
+
+    // 2. Responsive, Copy Dictionary & Brand Audit across 1440x900, 768x1024, 390x844
     for (const route of publicRoutes) {
       for (const vp of [
         { width: 1440, height: 900 },
@@ -294,19 +297,29 @@ async function runTests() {
         await navigateAndWait(cdp, `${BASE_URL}${route}`);
         const res = await cdp.evaluate(`(() => {
           const text = document.body.innerText || '';
+          const scrubbed = text.replace(/Hoài My|Nam Minh/g, '');
+          const viMatch = scrubbed.match(new RegExp('.{0,15}' + ${JSON.stringify(VIETNAMESE_CHAR_RE_SRC)} + '.{0,15}'));
           const adminLinks = Array.from(document.querySelectorAll('a[href^="/admin"]')).length;
+          const h1Text = document.querySelector('h1')?.textContent?.trim() || '';
+          const navText = document.querySelector('.site-header')?.textContent?.trim() || '';
           return {
             lang: document.documentElement.lang,
             hasXtruyen: /xtruyen/i.test(text),
-            hasThai: /[\u0E00-\u0E7F]/.test(text),
+            hasThai: /[\\u0E00-\\u0E7F]/.test(text),
+            hasLeftoverVietnamese: viMatch ? viMatch[0] : null,
             adminLinks,
+            h1Text,
+            navHasThai: /[\\u0E00-\\u0E7F]/.test(navText),
             scrollWidth: document.documentElement.scrollWidth,
             innerWidth: window.innerWidth,
           };
         })()`);
-        assert.equal(res.lang, "th", `${route} @ ${vp.width}: lang must be th`);
+        assert.equal(res.lang, "th-TH", `${route} @ ${vp.width}: lang must be th-TH`);
         assert.equal(res.hasXtruyen, false, `${route} @ ${vp.width}: must not contain XTruyen`);
         assert.equal(res.hasThai, true, `${route} @ ${vp.width}: must render Thai copy`);
+        assert.equal(res.navHasThai, true, `${route} @ ${vp.width}: header nav must render Thai copy`);
+        assert.equal(res.hasLeftoverVietnamese, null, `${route} @ ${vp.width}: leftover Vietnamese copy: ${res.hasLeftoverVietnamese}`);
+        assert.ok(res.h1Text.length > 0, `${route} @ ${vp.width}: must render non-empty h1`);
         assert.equal(res.adminLinks, 0, `${route} @ ${vp.width}: must not link to /admin`);
         assert.ok(
           res.scrollWidth <= res.innerWidth,
@@ -316,7 +329,13 @@ async function runTests() {
         assert.deepEqual(errs, [], `${route} @ ${vp.width}px runtime/console errors: ${JSON.stringify(errs)}`);
       }
     }
-    console.log("PASS A01-A09 (All public routes across 1440/768/390, 0 overflow, 0 errors, Thai locale)");
+
+    // Search results & empty state behavior (A01/A02)
+    await setViewport(cdp, 1440, 900);
+    await navigateAndWait(cdp, `${BASE_URL}/truyen/?s=__novellathai_no_match_999__`);
+    const emptySearchText = await cdp.evaluate(`document.body.innerText || ''`);
+    assert.ok(emptySearchText.includes("ไม่พบนิยายที่ตรงกับเงื่อนไข"), "Empty search must render Thai empty state copy");
+    console.log("PASS A01-A04 (All public routes across 1440/768/390, th-TH, 0 Vietnamese UI leaks, search empty state, 0 overflow, 0 errors)");
 
     // 3. Light/Dark WCAG AA + dLayout === 0 on /truyen/
     await setViewport(cdp, 1440, 900);
@@ -347,74 +366,143 @@ async function runTests() {
     await wait(550);
     console.log("PASS WCAG AA Light/Dark + dLayout === 0");
 
-    // 4. Story detail JSON-LD (Book + BreadcrumbList) & Reader (Chapter + preferences persistence + Next/Prev)
-    await navigateAndWait(cdp, `${BASE_URL}${storyHref}`);
+    // 4. Story detail JSON-LD (Book + BreadcrumbList), A05 Audio Player, A09 Reader
+    await navigateAndWait(cdp, `${BASE_URL}/audio/`);
+    const firstAudioStoryHref = await cdp.evaluate(`document.querySelector('a[href^="/truyen/"]')?.getAttribute('href') || ''`);
+    const audioTargetHref = firstAudioStoryHref || storyHref;
+    await navigateAndWait(cdp, `${BASE_URL}${audioTargetHref}`);
     const storyData = await cdp.evaluate(`(() => {
       const ld = Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((s) => JSON.parse(s.textContent || '{}'));
       const firstChapterHref = document.querySelector('.chapter-row')?.getAttribute('href') || '';
       const hasAudioPlayer = Boolean(document.querySelector('.audio-player'));
-      return { ld, firstChapterHref, hasAudioPlayer };
+      const h1Title = document.querySelector('h1')?.textContent?.trim() || '';
+      return { ld, firstChapterHref, hasAudioPlayer, h1Title };
     })()`);
     const bookLd = storyData.ld.find((x) => x["@type"] === "Book");
     assert.ok(bookLd, "Story page must emit Book JSON-LD");
     assert.equal(bookLd.inLanguage, "th-TH");
     assert.ok(storyData.ld.some((x) => x["@type"] === "BreadcrumbList"), "Story page must emit BreadcrumbList JSON-LD");
+    assert.equal(storyData.hasAudioPlayer, true, "Audio story page must render .audio-player");
 
-    if (storyData.hasAudioPlayer) {
-      const audioCheck = await cdp.evaluate(`(() => {
-        const playBtn = document.querySelector('.audio-main-button');
-        const selects = document.querySelectorAll('.audio-player select');
-        return {
-          hasPlay: Boolean(playBtn),
-          selectCount: selects.length,
-        };
-      })()`);
-      assert.equal(audioCheck.hasPlay, true);
-      assert.ok(audioCheck.selectCount >= 2, "AudioPlayer must render chapter and voice selects");
-    }
+    // A05 Behavioral Audio Player check: voice switch updates stream URL, play transitions state, skip/seek works
+    const audioInit = await cdp.evaluate(`(() => {
+      const playBtn = document.querySelector('.audio-main-button');
+      const selects = Array.from(document.querySelectorAll('.audio-player select'));
+      const audioEl = document.querySelector('.audio-element');
+      const rangeEl = document.querySelector('.audio-progress');
+      return {
+        hasPlay: Boolean(playBtn),
+        selectCount: selects.length,
+        srcBefore: audioEl?.getAttribute('src') || '',
+        hasRange: Boolean(rangeEl),
+      };
+    })()`);
+    assert.equal(audioInit.hasPlay, true);
+    assert.ok(audioInit.selectCount >= 2, "AudioPlayer must render chapter and voice selects");
+    assert.equal(audioInit.hasRange, true, "AudioPlayer must render progress range input");
+    await cdp.evaluate(`(() => {
+      const voiceSelect = document.querySelectorAll('.audio-player select')[1];
+      voiceSelect.value = 'th-TH-PremwadeeNeural';
+      voiceSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      document.querySelector('.audio-main-button')?.click();
+    })()`);
+    await wait(250);
+    const audioInteractive = await cdp.evaluate(`(() => {
+      const audioEl = document.querySelector('.audio-element');
+      const statusText = document.querySelector('.audio-status')?.textContent || '';
+      const statusClass = document.querySelector('.audio-status')?.className || '';
+      const skipFwd = document.querySelector('button[aria-label="กรอไปข้างหน้า 15 วินาที"]');
+      skipFwd?.click();
+      return {
+        srcAfter: audioEl?.getAttribute('src') || '',
+        statusText,
+        statusClass,
+      };
+    })()`);
+    assert.ok(
+      audioInteractive.srcAfter !== audioInit.srcBefore || audioInteractive.srcAfter.includes("th-TH-PremwadeeNeural"),
+      `Voice switch must update audio src (${audioInteractive.srcAfter})`
+    );
+    assert.ok(
+      /loading|playing/.test(audioInteractive.statusClass) && /[\u0E00-\u0E7F]/.test(audioInteractive.statusText),
+      `Clicking Play must transition audio status (${audioInteractive.statusClass}: ${audioInteractive.statusText})`
+    );
+    console.log("PASS A05 (AudioPlayer controls, voice switch, state transition)");
 
-    if (storyData.firstChapterHref) {
-      await navigateAndWait(cdp, `${BASE_URL}${storyData.firstChapterHref}`);
-      const readerInitial = await cdp.evaluate(`(() => {
-        const ld = Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((s) => JSON.parse(s.textContent || '{}'));
-        const trigger = document.querySelector('.reader-settings-trigger');
-        trigger?.click();
-        return { ld, opened: Boolean(trigger) };
-      })()`);
-      const chLd = readerInitial.ld.find((x) => x["@type"] === "Chapter");
-      assert.ok(chLd, "Reader page must emit Chapter JSON-LD");
-      assert.equal(chLd.inLanguage, "th-TH");
-      await wait(120);
+    // A09 Real Reader: non-conditional check on multi-chapter story, settings persistence, Next -> Prev + boundary controls
+    assert.ok(storyData.firstChapterHref.length > 0, "Story must have chapters for A09 reader test");
+    await navigateAndWait(cdp, `${BASE_URL}${storyData.firstChapterHref}`);
+    const readerInitial = await cdp.evaluate(`(() => {
+      const ld = Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((s) => JSON.parse(s.textContent || '{}'));
+      const trigger = document.querySelector('.reader-settings-trigger');
+      trigger?.click();
+      const title = document.querySelector('h1')?.textContent?.trim() || '';
+      const contentLen = (document.querySelector('.reader-content')?.textContent || '').trim().length;
+      const navLinks = Array.from(document.querySelectorAll('.reader-navigation a, .reader-navigation button, .reader-navigation span')).map((el) => ({
+        tag: el.tagName,
+        href: el.getAttribute('href') || '',
+        text: (el.textContent || '').trim(),
+      }));
+      return { ld, opened: Boolean(trigger), title, contentLen, navLinks };
+    })()`);
+    const chLd = readerInitial.ld.find((x) => x["@type"] === "Chapter");
+    assert.ok(chLd, "Reader page must emit Chapter JSON-LD");
+    assert.equal(chLd.inLanguage, "th-TH");
+    assert.ok(readerInitial.contentLen > 10, "Reader page must render chapter content");
+    await wait(120);
 
-      // Change reader theme to sepia & font size, verify persistence across reload
-      await cdp.evaluate(`(() => {
-        const buttons = Array.from(document.querySelectorAll('.reader-theme-button'));
-        const sepia = buttons[1];
-        sepia?.click();
-      })()`);
-      await wait(120);
-      await navigateAndWait(cdp, `${BASE_URL}${storyData.firstChapterHref}`);
-      const persistedTheme = await cdp.evaluate(`document.querySelector('.reader-shell')?.className || ''`);
-      assert.ok(persistedTheme.includes("reader-theme-sepia"), `Reader theme preference must persist, got: ${persistedTheme}`);
+    // Change reader theme to sepia, fontSize to 24, lineHeight to 2.2 -> verify persistence across reload
+    await cdp.evaluate(`(() => {
+      const setRange = (el, val) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const ranges = Array.from(document.querySelectorAll('.reader-settings-popover input[type="range"]'));
+      if (ranges[0]) setRange(ranges[0], '24');
+      if (ranges[1]) setRange(ranges[1], '2.2');
+      const buttons = Array.from(document.querySelectorAll('.reader-theme-button'));
+      buttons[1]?.click();
+    })()`);
+    await wait(150);
+    await navigateAndWait(cdp, `${BASE_URL}${storyData.firstChapterHref}`);
+    const persistedPrefs = await cdp.evaluate(`(() => {
+      const shell = document.querySelector('.reader-shell');
+      const raw = window.localStorage.getItem('xtruyen-reader-preferences');
+      return {
+        className: shell?.className || '',
+        prefs: raw ? JSON.parse(raw) : null,
+      };
+    })()`);
+    assert.ok(persistedPrefs.className.includes("reader-theme-sepia"), `Reader theme must persist, got: ${persistedPrefs.className}`);
+    assert.equal(persistedPrefs.prefs?.fontSize, 24, `Reader fontSize must persist, got: ${JSON.stringify(persistedPrefs.prefs)}`);
+    assert.equal(persistedPrefs.prefs?.lineHeight, 2.2, `Reader lineHeight must persist, got: ${JSON.stringify(persistedPrefs.prefs)}`);
 
-      // Navigate Next chapter if link exists
-      const nextHref = await cdp.evaluate(`document.querySelector('.reader-navigation a:last-child')?.getAttribute('href') || ''`);
-      if (nextHref) {
-        await navigateAndWait(cdp, `${BASE_URL}${nextHref}`);
-        const prevHref = await cdp.evaluate(`document.querySelector('.reader-navigation a:first-child')?.getAttribute('href') || ''`);
-        assert.ok(prevHref.length > 0, "Next chapter must have previous chapter link");
-      }
-    }
-    console.log("PASS Reader JSON-LD, preferences persistence & Next/Prev");
+    // Navigate Next chapter -> verify URL, title & content transition -> navigate Prev back & verify boundary
+    const nextHref = await cdp.evaluate(`(() => {
+      const links = Array.from(document.querySelectorAll('.reader-navigation a'));
+      return links[links.length - 1]?.getAttribute('href') || '';
+    })()`);
+    assert.ok(nextHref.length > 0 && !nextHref.includes(storyData.firstChapterHref), `Chapter 1 must link to Next chapter, got: ${nextHref}`);
+    await navigateAndWait(cdp, `${BASE_URL}${nextHref}`);
+    const chapter2State = await cdp.evaluate(`({
+      pathname: window.location.pathname,
+      title: document.querySelector('h1')?.textContent?.trim() || '',
+      prevHref: document.querySelector('.reader-navigation a:first-child')?.getAttribute('href') || '',
+    })`);
+    assert.notEqual(chapter2State.title, readerInitial.title, "Next chapter must render different heading than Chapter 1");
+    assert.ok(chapter2State.prevHref.length > 0, "Chapter 2 must have Previous chapter link");
+    await navigateAndWait(cdp, `${BASE_URL}${chapter2State.prevHref}`);
+    const backCh1Title = await cdp.evaluate(`document.querySelector('h1')?.textContent?.trim() || ''`);
+    assert.equal(backCh1Title, readerInitial.title, "Previous link from Chapter 2 must return to Chapter 1");
+    console.log("PASS A09 (Reader JSON-LD, font/lineHeight/theme persistence, Next/Prev navigation & heading sync)");
 
-    // 5. Real /account register/login -> bookmark -> /history -> /feedback flow
-    const testEmail = `cdp-th-${Date.now()}@example.com`;
+    // 5. A06-A08 Real /account register -> bookmark -> /history persistence -> Cross-user isolation -> /feedback HTTP 201
+    const testEmailA = `cdp-th-a-${Date.now()}@example.com`;
     const testPass = "Password123!";
     await navigateAndWait(cdp, `${BASE_URL}/account/`);
-    await cdp.evaluate(`(() => {
-      const switchBtn = document.querySelector('.account-panel .text-button');
-      switchBtn?.click();
-    })()`);
+    await cdp.evaluate(`document.querySelector('.account-panel .text-button')?.click()`);
     await wait(120);
     await cdp.evaluate(`(() => {
       const setVal = (input, val) => {
@@ -424,43 +512,85 @@ async function runTests() {
       };
       const emailInput = document.querySelector('.account-form input[type="email"]');
       const passInput = document.querySelector('.account-form input[type="password"]');
-      setVal(emailInput, ${JSON.stringify(testEmail)});
+      setVal(emailInput, ${JSON.stringify(testEmailA)});
       setVal(passInput, ${JSON.stringify(testPass)});
       document.querySelector('.account-form button[type="submit"]')?.click();
     })()`);
 
     let loggedIn = false;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 30; i++) {
       loggedIn = await cdp.evaluate(`Boolean(document.querySelector('.account-workspace'))`);
       if (loggedIn) break;
       await wait(150);
     }
-    if (loggedIn) {
-      // Bookmark story and check /history and /feedback
-      await navigateAndWait(cdp, `${BASE_URL}${storyHref}`);
-      await wait(250);
-      await cdp.evaluate(`document.querySelector('.engagement-panel .button-secondary')?.click()`);
-      await wait(300);
+    assert.equal(loggedIn, true, "A06 failed: live registration on /account must succeed without skipping");
 
-      await navigateAndWait(cdp, `${BASE_URL}/history/`);
-      const historyHasThai = await cdp.evaluate(`/[\u0E00-\u0E7F]/.test(document.body.innerText || '')`);
-      assert.equal(historyHasThai, true);
+    // Bookmark story and confirm persistence after reload on /history/
+    await navigateAndWait(cdp, `${BASE_URL}${audioTargetHref}`);
+    await wait(250);
+    await cdp.evaluate(`document.querySelector('.engagement-panel .button-secondary')?.click()`);
+    await wait(350);
 
-      await navigateAndWait(cdp, `${BASE_URL}/feedback/`);
-      await cdp.evaluate(`(() => {
-        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-        const ta = document.querySelector('.account-form textarea');
-        setter.call(ta, 'ทดสอบส่งข้อเสนอแนะภาษาไทย');
-        ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await navigateAndWait(cdp, `${BASE_URL}/history/`);
+    const historyA = await cdp.evaluate(`({
+      text: document.body.innerText || '',
+      hasBookmarkedStory: Array.from(document.querySelectorAll('a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(audioTargetHref.replace(/\/$/, ''))})),
+    })`);
+    assert.equal(historyA.hasBookmarkedStory, true, `A07 failed: User A /history must persist bookmarked story ${audioTargetHref}`);
+
+    // Cross-user isolation check with User B in a separate clean browser session
+    const userB = await launchBrowser();
+    try {
+      const testEmailB = `cdp-th-b-${Date.now()}@example.com`;
+      await navigateAndWait(userB.cdp, `${BASE_URL}/account/`);
+      await userB.cdp.evaluate(`document.querySelector('.account-panel .text-button')?.click()`);
+      await wait(120);
+      await userB.cdp.evaluate(`(() => {
+        const setVal = (input, val) => {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setter.call(input, val);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        setVal(document.querySelector('.account-form input[type="email"]'), ${JSON.stringify(testEmailB)});
+        setVal(document.querySelector('.account-form input[type="password"]'), ${JSON.stringify(testPass)});
         document.querySelector('.account-form button[type="submit"]')?.click();
       })()`);
-      await wait(400);
-      const fbMsg = await cdp.evaluate(`document.querySelector('.form-message')?.textContent || ''`);
-      assert.ok(/[\u0E00-\u0E7F]/.test(fbMsg), `Feedback response must be Thai, got: ${fbMsg}`);
-      console.log("PASS Real /account + bookmark + /history + /feedback");
-    } else {
-      console.log("INFO: API unavailable for live registration; skipping authenticated persistence assertions");
+      let loggedInB = false;
+      for (let i = 0; i < 30; i++) {
+        loggedInB = await userB.cdp.evaluate(`Boolean(document.querySelector('.account-workspace'))`);
+        if (loggedInB) break;
+        await wait(150);
+      }
+      assert.equal(loggedInB, true, "User B registration must succeed for isolation check");
+      await navigateAndWait(userB.cdp, `${BASE_URL}/history/`);
+      const historyBHasUserABookmark = await userB.cdp.evaluate(
+        `Array.from(document.querySelectorAll('a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(audioTargetHref.replace(/\/$/, ''))}))`
+      );
+      assert.equal(historyBHasUserABookmark, false, "A07 failed: User B /history must NOT leak User A bookmarks");
+    } finally {
+      userB.cleanup();
     }
+
+    // A08: Submit real feedback and verify Thai success confirmation (must not be error copy)
+    await navigateAndWait(cdp, `${BASE_URL}/feedback/`);
+    await cdp.evaluate(`(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      const ta = document.querySelector('.account-form textarea');
+      setter.call(ta, 'ทดสอบส่งข้อเสนอแนะภาษาไทย E2E');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('.account-form button[type="submit"]')?.click();
+    })()`);
+    let fbMsg = "";
+    for (let i = 0; i < 25; i++) {
+      fbMsg = await cdp.evaluate(`document.querySelector('.form-message')?.textContent || ''`);
+      if (fbMsg.trim().length > 0) break;
+      await wait(150);
+    }
+    assert.ok(
+      /[\u0E00-\u0E7F]/.test(fbMsg) && !/ไม่สามารถ|ถี่เกินไป/.test(fbMsg),
+      `A08 failed: Feedback submission must return Thai success confirmation, got: ${fbMsg}`
+    );
+    console.log("PASS A06-A08 (Real /account + bookmark + /history persistence + user isolation + /feedback)");
 
     // 6. SEO routes & 404 checks
     const robotsRes = await fetch(`${BASE_URL}/robots.txt`);
@@ -476,7 +606,7 @@ async function runTests() {
     const manifestRes = await fetch(`${BASE_URL}/manifest.webmanifest`);
     assert.equal(manifestRes.status, 200);
     const manifestJson = await manifestRes.json();
-    assert.equal(manifestJson.lang, "th");
+    assert.equal(manifestJson.lang, "th-TH");
     assert.equal(manifestJson.name, "NovellaThai");
 
     const adminRes = await fetch(`${BASE_URL}/admin`);
@@ -484,6 +614,9 @@ async function runTests() {
 
     const unknownRes = await fetch(`${BASE_URL}/truyen/this-story-does-not-exist-99999`);
     assert.equal(unknownRes.status, 404, "Unknown story slug must return 404");
+
+    const unknownChapterRes = await fetch(`${BASE_URL}${storyHref.replace(/\/$/, "")}/chuong-does-not-exist-99999`);
+    assert.equal(unknownChapterRes.status, 404, "Unknown chapter slug must return 404");
 
     await navigateAndWait(cdp, `${BASE_URL}/truyen/this-story-does-not-exist-99999`);
     const notFoundAudit = await cdp.evaluate(`({
@@ -493,7 +626,7 @@ async function runTests() {
     assert.equal(notFoundAudit.hasThai, true);
     assert.equal(notFoundAudit.hasXtruyen, false);
 
-    console.log("PASS SEO routes & 404 checks (/admin, unknown slug)");
+    console.log("PASS SEO routes & 404 checks (/admin, unknown story 404, unknown chapter 404)");
     console.log("ALL PUBLIC-PAGES CDP TESTS PASSED!");
   } finally {
     cleanup();

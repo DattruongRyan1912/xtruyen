@@ -72,10 +72,10 @@ describe("Wave 1 Track A — Locale, SEO, Admin Removal & SW Unit Tests", () => 
     assert.deepEqual(violations, [], `Found leftover Vietnamese/XTruyen copy: ${JSON.stringify(violations, null, 2)}`);
   });
 
-  it("A02: layout.tsx, manifest.ts, error.tsx, and non-streaming 404 root enforce th / th_TH / th-TH", async () => {
+  it("A02: layout.tsx, manifest.ts, error.tsx, and non-streaming 404 root enforce th-TH / th_TH", async () => {
     const layoutSrc = fs.readFileSync(path.join(srcRoot, "app/layout.tsx"), "utf8");
     const seoSrc = fs.readFileSync(path.join(srcRoot, "lib/seo.ts"), "utf8");
-    assert.ok(layoutSrc.includes('lang="th"'), "layout.tsx must render <html lang=\"th\">");
+    assert.ok(layoutSrc.includes('lang="th-TH"'), "layout.tsx must render <html lang=\"th-TH\">");
     assert.ok(
       layoutSrc.includes('locale: "th_TH"') ||
         (layoutSrc.includes("locale: SITE_LOCALE") && seoSrc.includes('SITE_LOCALE = "th_TH"')),
@@ -86,7 +86,7 @@ describe("Wave 1 Track A — Locale, SEO, Admin Removal & SW Unit Tests", () => 
     const manifestPath = path.join(srcRoot, "app/manifest.ts");
     const manifestMod = await import(manifestPath);
     const manifest = manifestMod.default();
-    assert.equal(manifest.lang, "th");
+    assert.equal(manifest.lang, "th-TH");
     assert.equal(manifest.name, "NovellaThai");
     assert.equal(manifest.short_name, "NovellaThai");
     assert.ok(/[\u0E00-\u0E7F]/.test(manifest.description), "manifest description must be Thai");
@@ -240,31 +240,42 @@ describe("Wave 1 Track A — Locale, SEO, Admin Removal & SW Unit Tests", () => 
 
     assert.deepEqual(pagesFetched, [1, 2, 3], "Sitemap must loop all 3 pages beyond 50 stories");
     assert.equal(errors.length, 0);
-    const urls = new Set(entries.map((e) => e.url));
-    assert.ok(urls.has("https://novellathai.example/truyen/story-1/"));
-    assert.ok(urls.has("https://novellathai.example/truyen/story-51/"), "Must include story #51 (page 2)");
-    assert.ok(urls.has("https://novellathai.example/truyen/story-120/"), "Must include story #120 (page 3)");
-    assert.ok(urls.has("https://novellathai.example/truyen/story-120/chuong-2/"), "Must include chapter URLs");
-    assert.ok(urls.has("https://novellathai.example/theloai/huyen-huyen/"), "Must include genre URLs");
+    const actualSortedUrls = [...new Set(entries.map((e) => e.url))].sort();
+    const expectedExactUrls = [
+      "https://novellathai.example/",
+      "https://novellathai.example/truyen/",
+      "https://novellathai.example/audio/",
+      "https://novellathai.example/feedback/",
+      "https://novellathai.example/theloai/huyen-huyen/",
+      ...allStories.flatMap((s) => [
+        `https://novellathai.example/truyen/${s.slug}/`,
+        `https://novellathai.example/truyen/${s.slug}/chuong-1/`,
+        `https://novellathai.example/truyen/${s.slug}/chuong-2/`,
+      ]),
+    ].sort();
+    assert.deepEqual(actualSortedUrls, expectedExactUrls, "Sitemap must match exact fixture URL set across all pages, chapters, and genres");
 
-    // Pagination error handling: reports error via onError instead of silently pretending complete
+    // Pagination/genre/detail error handling: MUST fail closed (never return partial sitemap)
     const partialErrors = [];
-    const partialEntries = await seo.buildSitemapEntries({
-      base: "https://novellathai.example",
-      fetchStoriesPage: async (page) => {
-        if (page === 2) throw new Error("page 2 timeout");
-        return {
-          items: allStories.slice(0, 50),
-          pagination: { page: 1, pageSize: 50, total: 120, totalPages: 3 },
-        };
-      },
-      fetchStoryDetail: async () => null,
-      fetchGenres: async () => [],
-      onError: (err, ctx) => partialErrors.push({ message: err.message, ctx }),
-    });
+    await assert.rejects(
+      () =>
+        seo.buildSitemapEntries({
+          base: "https://novellathai.example",
+          fetchStoriesPage: async (page) => {
+            if (page === 2) throw new Error("page 2 timeout");
+            return {
+              items: allStories.slice(0, 50),
+              pagination: { page: 1, pageSize: 50, total: 120, totalPages: 3 },
+            };
+          },
+          fetchStoryDetail: async () => null,
+          fetchGenres: async () => [],
+          onError: (err, ctx) => partialErrors.push({ message: err.message, ctx }),
+        }),
+      /page 2 timeout/
+    );
     assert.equal(partialErrors.length, 1);
-    assert.ok(partialErrors[0].message.includes("page 2 timeout"));
-    assert.ok(partialEntries.some((e) => e.url === "https://novellathai.example/truyen/story-50/"));
+    assert.equal(partialErrors[0].ctx, "stories-page-2");
 
     const sitemapSrc = fs.readFileSync(path.join(srcRoot, "app/sitemap.ts"), "utf8");
     assert.ok(sitemapSrc.includes("buildSitemapEntries"), "sitemap.ts must delegate to buildSitemapEntries");

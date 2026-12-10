@@ -4,7 +4,7 @@ import type { StoryDetail, StoryPage, StorySummary, Taxonomy } from "./types";
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:6300").replace(/\/+$/, "");
 export const SITE_NAME = "NovellaThai";
 export const SITE_LOCALE = "th_TH";
-export const SITE_LANG = "th";
+export const SITE_LANG = "th-TH";
 export const SITE_IN_LANGUAGE = "th-TH";
 
 export function absoluteUrl(path: string, base: string = SITE_URL): string {
@@ -196,6 +196,7 @@ export async function buildSitemapEntries({
       }
     } catch (error) {
       report(error, "genres");
+      throw error;
     }
   }
 
@@ -225,7 +226,7 @@ export async function buildSitemapEntries({
       page += 1;
     } catch (error) {
       report(error, `stories-page-${page}`);
-      break;
+      throw error;
     }
   }
 
@@ -248,6 +249,7 @@ export async function buildSitemapEntries({
             }
           } catch (error) {
             report(error, `story-detail-${story.slug}`);
+            throw error;
           }
         })
       );

@@ -43,7 +43,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const websiteJsonLd = buildWebsiteJsonLd(SITE_URL);
   return (
-    <html lang="th" data-backdrop-tone="crimson" className={`${thaiSans.variable} ${thaiSerif.variable}`} suppressHydrationWarning>
+    <html lang="th-TH" data-backdrop-tone="crimson" className={`${thaiSans.variable} ${thaiSerif.variable}`} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{

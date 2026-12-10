@@ -103,6 +103,18 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	if request.Method == http.MethodOptions {
+		if len(originValues) != 1 || h.originPolicy.Match(originValues[0]) == "" {
+			writeError(writer, requestID, http.StatusForbidden, "ORIGIN_FORBIDDEN", "Origin is not allowed", nil)
+			return
+		}
+		if reqMethod := request.Header.Get("Access-Control-Request-Method"); reqMethod != "" && !isAllowedCORSMethod(reqMethod) {
+			writeError(writer, requestID, http.StatusForbidden, "CORS_METHOD_FORBIDDEN", "Requested CORS method is not allowed", nil)
+			return
+		}
+		if reqHeaders := request.Header.Get("Access-Control-Request-Headers"); reqHeaders != "" && !areAllowedCORSHeaders(reqHeaders) {
+			writeError(writer, requestID, http.StatusForbidden, "CORS_HEADERS_FORBIDDEN", "Requested CORS header is not allowed", nil)
+			return
+		}
 		writer.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -1012,6 +1024,30 @@ func validRequestID(value string) bool {
 
 func validDeviceID(value string) bool {
 	return len(value) >= 16 && len(value) <= 100 && validRequestID(value)
+}
+
+func isAllowedCORSMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return true
+	default:
+		return false
+	}
+}
+
+func areAllowedCORSHeaders(raw string) bool {
+	for _, part := range strings.Split(raw, ",") {
+		name := strings.ToLower(strings.TrimSpace(part))
+		if name == "" {
+			continue
+		}
+		switch name {
+		case "content-type", "x-request-id", "x-csrf-token":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 type trackingWriter struct {

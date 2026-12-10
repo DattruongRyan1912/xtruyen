@@ -299,7 +299,7 @@ async function runTests() {
       return { lang, hasXtruyenText, coverCount: covers.length, badFrames };
     })()`);
 
-    assert.equal(brandAndCovers.lang, "th", `html lang must be 'th', got '${brandAndCovers.lang}'`);
+    assert.equal(brandAndCovers.lang, "th-TH", `html lang must be 'th-TH', got '${brandAndCovers.lang}'`);
     assert.equal(brandAndCovers.hasXtruyenText, false, "Body text must not contain XTruyen");
     assert.ok(brandAndCovers.coverCount > 0, "At least one .book-cover must be rendered on home");
     assert.deepEqual(brandAndCovers.badFrames, [], `BookCover violations: ${JSON.stringify(brandAndCovers.badFrames)}`);
