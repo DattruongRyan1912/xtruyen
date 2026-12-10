@@ -162,6 +162,9 @@ async function navigateAndWait(cdp, url) {
     }
     await wait(100);
   }
+  await cdp.evaluate(
+    "new Promise((resolve) => { const done = () => requestAnimationFrame(() => requestAnimationFrame(resolve)); if (typeof requestIdleCallback === 'function') requestIdleCallback(done, { timeout: 1000 }); else setTimeout(done, 250); })"
+  ).catch(() => {});
   await wait(350);
 }
 
