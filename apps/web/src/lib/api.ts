@@ -1,5 +1,5 @@
 import { fallbackChapter, fallbackHome, fallbackPage, fallbackStory } from "@/lib/fixtures";
-import type { BookmarkItem, ChapterDetail, Comment, Engagement, HomePayload, Notification, Preferences, Progress, StoryDetail, StoryPage, Taxonomy, User } from "@/lib/types";
+import type { AudioCaptionPayload, BookmarkItem, ChapterDetail, ChapterSummary, Comment, Engagement, HomePayload, Notification, Preferences, Progress, StoryDetail, StoryPage, StorySummary, Taxonomy, User } from "@/lib/types";
 
 class ApiError extends Error {
   constructor(
@@ -12,8 +12,14 @@ class ApiError extends Error {
 
 const apiBase = () =>
   typeof window === "undefined"
-    ? process.env.API_INTERNAL_URL ?? "http://localhost:8080"
-    : process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+    ? process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"
+    : process.env.NEXT_PUBLIC_API_URL ?? "";
+
+// Media URLs are written into HTML. Never use the Docker-internal API hostname
+// (API_INTERNAL_URL) here — browsers cannot resolve it.
+function mediaPath(path: string) {
+  return path.startsWith("/") ? path : `/${path}`;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiBase()}${path}`, { ...init, cache: "no-store", credentials: "include" });
@@ -32,10 +38,23 @@ async function csrfRequest<T>(path: string, init: RequestInit = {}): Promise<T> 
 }
 
 const allowFixtureFallback = () => process.env.NODE_ENV !== "production" || process.env.XTRUYEN_ALLOW_FIXTURES === "true";
+const HOME_LATEST_LIMIT = 10;
 
 export async function getHome(): Promise<HomePayload> {
   try {
-    return await request<HomePayload>("/v1/home");
+    const home = await request<HomePayload>("/v1/home");
+    if (home.latestUpdates.length >= HOME_LATEST_LIMIT) return home;
+
+    // Keep the UI compatible with an older deployed API whose home payload
+    // still caps latestUpdates at four items. The paginated story endpoint
+    // already supports the product limit and acts as a safe compatibility
+    // bridge until the API deployment is upgraded.
+    try {
+      const latest = await request<StoryPage>("/v1/stories?page=1&pageSize=10&sort=latest");
+      return { ...home, latestUpdates: latest.items.slice(0, HOME_LATEST_LIMIT) };
+    } catch {
+      return home;
+    }
   } catch {
     if (allowFixtureFallback()) return fallbackHome;
     throw new Error("Home data is unavailable");
@@ -85,7 +104,10 @@ export async function getStory(slug: string): Promise<StoryDetail | null> {
 export async function getTaxonomyStories(kind: "genres" | "tags", slug: string, query = ""): Promise<StoryPage> {
   try {
     return await request<StoryPage>(`/v1/${kind}/${encodeURIComponent(slug)}/stories${query}`);
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      return { ...fallbackPage, items: [], pagination: { ...fallbackPage.pagination, total: 0, totalPages: 0 } };
+    }
     if (allowFixtureFallback() && (slug === "tien-hiep" || slug === "audio")) return fallbackPage;
     if (allowFixtureFallback()) return { ...fallbackPage, items: [], pagination: { ...fallbackPage.pagination, total: 0, totalPages: 0 } };
     throw new Error("Collection is unavailable");
@@ -111,9 +133,31 @@ export async function getChapter(storySlug: string, chapterSlug: string): Promis
   }
 }
 
-export function audioUrl(storySlug: string, chapterSlug: string) {
-  return `${apiBase()}/v1/audio/${encodeURIComponent(storySlug)}/${encodeURIComponent(chapterSlug)}/stream`;
+export function audioUrl(storySlug: string, chapterSlug: string, voice?: string) {
+  const url = mediaPath(`/v1/audio/${encodeURIComponent(storySlug)}/${encodeURIComponent(chapterSlug)}/stream`);
+  if (!voice) return url;
+  return `${url}?voice=${encodeURIComponent(voice)}`;
 }
+
+export function getAudioCaptions(storySlug: string, chapterSlug: string, voice: string) {
+  return request<AudioCaptionPayload>(`/v1/audio/${encodeURIComponent(storySlug)}/${encodeURIComponent(chapterSlug)}/captions?voice=${encodeURIComponent(voice)}`);
+}
+
+export function audioSampleUrl(voiceId: string) {
+  return mediaPath(`/v1/audio/samples/${encodeURIComponent(voiceId)}`);
+}
+
+export const ttsVoices = [
+  { id: "vi-VN-HoaiMyNeural", label: "Hoài My · nữ, tiếng Việt" },
+  { id: "vi-VN-NamMinhNeural", label: "Nam Minh · nam, tiếng Việt" },
+] as const;
+
+export const ttsSamples = [
+  { id: "vi-female", label: "Tiếng Việt · Hoài My" },
+  { id: "vi-male", label: "Tiếng Việt · Nam Minh" },
+  { id: "th-female", label: "ไทย · Premwadee" },
+  { id: "zh-female", label: "中文 · 晓晓" },
+] as const;
 
 export async function getMe(): Promise<User | null> {
   try {
@@ -136,8 +180,61 @@ export async function logout() {
   return csrfRequest<{ loggedOut: boolean }>("/v1/auth/logout", { method: "POST" });
 }
 
+export async function enableStoryTTS(slug: string) {
+  return csrfRequest<{ slug: string; tracks: number }>(`/v1/admin/stories/${encodeURIComponent(slug)}/tts`, { method: "POST" });
+}
+
+export async function createStory(input: {
+  slug: string;
+  title: string;
+  description: string;
+  author: Pick<Taxonomy, "name" | "slug">;
+  status: "ongoing" | "completed" | "paused" | "dropped";
+  publishedAt?: string;
+}): Promise<StorySummary> {
+  return csrfRequest<StorySummary>("/v1/admin/stories", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export async function createChapter(storySlug: string, input: {
+  number: number;
+  slug: string;
+  title: string;
+  content: string;
+}): Promise<ChapterSummary> {
+  return csrfRequest<ChapterSummary>(`/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export async function setStoryVisibility(slug: string, visibility: "draft" | "public" | "hidden") {
+  return csrfRequest<{ updated: boolean }>(`/v1/admin/stories/${encodeURIComponent(slug)}/visibility`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ visibility }),
+  });
+}
+
+export async function setChapterVisibility(storySlug: string, chapterSlug: string, visibility: "draft" | "public" | "hidden") {
+  return csrfRequest<{ updated: boolean }>(`/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters/${encodeURIComponent(chapterSlug)}/visibility`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ visibility }),
+  });
+}
+
 export async function getProgress(): Promise<Progress[]> {
-  return request<Progress[]>("/v1/progress");
+  try {
+    const res = await request<Progress[] | null>("/v1/progress");
+    return Array.isArray(res) ? res : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function saveProgress(progress: Pick<Progress, "storySlug" | "chapterSlug" | "scrollPosition">) {

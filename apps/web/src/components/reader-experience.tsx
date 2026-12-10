@@ -2,65 +2,90 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Icon } from "@/components/icons";
+import { ReaderNarration } from "@/components/reader-narration";
+import { ReadingProgressBar } from "@/components/animated/reading-progress";
 import { routes } from "@/lib/routes";
+import { publicCopy, publicTitle } from "@/lib/presentation";
 import { saveProgress } from "@/lib/api";
 import type { ChapterDetail } from "@/lib/types";
 
 const preferenceKey = "xtruyen-reader-preferences";
+type ReaderTheme = "light" | "sepia" | "grey" | "dark";
+
+const themes: Array<{ value: ReaderTheme; label: string }> = [
+  { value: "light", label: "Sáng" },
+  { value: "sepia", label: "Sepia" },
+  { value: "grey", label: "Xám" },
+  { value: "dark", label: "Tối" },
+];
 
 export function ReaderExperience({ data }: { data: ChapterDetail }) {
   const [fontSize, setFontSize] = useState(19);
   const [lineHeight, setLineHeight] = useState(2);
-  const [readerDark, setReaderDark] = useState(false);
+  const [readerTheme, setReaderTheme] = useState<ReaderTheme>("light");
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     const saved = window.localStorage.getItem(preferenceKey);
     if (!saved) return;
     try {
-      const value = JSON.parse(saved) as { fontSize?: number; lineHeight?: number; readerDark?: boolean };
+      const value = JSON.parse(saved) as { fontSize?: number; lineHeight?: number; readerTheme?: ReaderTheme; readerDark?: boolean };
       if (value.fontSize) setFontSize(value.fontSize);
       if (value.lineHeight) setLineHeight(value.lineHeight);
-      if (typeof value.readerDark === "boolean") setReaderDark(value.readerDark);
+      if (value.readerTheme && themes.some((theme) => theme.value === value.readerTheme)) setReaderTheme(value.readerTheme);
+      else if (value.readerDark) setReaderTheme("dark");
     } catch {
       window.localStorage.removeItem(preferenceKey);
     }
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(preferenceKey, JSON.stringify({ fontSize, lineHeight, readerDark }));
-  }, [fontSize, lineHeight, readerDark]);
+    window.localStorage.setItem(preferenceKey, JSON.stringify({ fontSize, lineHeight, readerTheme }));
+  }, [fontSize, lineHeight, readerTheme]);
 
   useEffect(() => {
     let timer: number | undefined;
     const persist = () => {
       if (timer) window.clearTimeout(timer);
-      timer = window.setTimeout(() => { void saveProgress({ storySlug: data.story.slug, chapterSlug: data.chapter.slug, scrollPosition: Math.round(window.scrollY) }); }, 700);
+      timer = window.setTimeout(() => {
+        void saveProgress({ storySlug: data.story.slug, chapterSlug: data.chapter.slug, scrollPosition: Math.round(window.scrollY) }).catch(() => undefined);
+      }, 700);
     };
     persist();
     window.addEventListener("scroll", persist, { passive: true });
     return () => { window.removeEventListener("scroll", persist); if (timer) window.clearTimeout(timer); };
   }, [data.story.slug, data.chapter.slug]);
 
+  const content = publicCopy(data.chapter.content, "Chương này đang được cập nhật.");
+  const chapterTitle = publicTitle(data.chapter.title, `Chương ${data.chapter.number}`);
   return (
-    <section className={`reader-shell ${readerDark ? "reader-dark" : ""}`}>
+    <section className={`reader-shell reader-theme-${readerTheme}${data.story.hasAudio ? " reader-shell-with-audio" : ""}`}>
+      <ReadingProgressBar />
       <div className="reader-toolbar">
-        <Link href={routes.story(data.story.slug)}>← {data.story.title}</Link>
-        <div className="reader-settings" aria-label="Tùy chỉnh trình đọc">
-          <label>Chữ <input type="range" min="16" max="28" value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} /></label>
-          <label>Dòng <input type="range" min="1.5" max="2.4" step="0.1" value={lineHeight} onChange={(event) => setLineHeight(Number(event.target.value))} /></label>
-          <button className="icon-button" type="button" onClick={() => setReaderDark((value) => !value)} aria-pressed={readerDark}>{readerDark ? "Sáng" : "Tối"}</button>
+        <div className="reader-toolbar-inner">
+          <Link className="reader-back" href={routes.story(data.story.slug)}><Icon name="arrow-left" size={17} /><span>{data.story.title}</span></Link>
+          <div className="reader-settings">
+            <button className="reader-settings-trigger" type="button" onClick={() => setSettingsOpen((value) => !value)} aria-expanded={settingsOpen} aria-controls="reader-settings-panel"><span>Aa</span><Icon name="settings" size={16} /></button>
+            {settingsOpen ? <div className="reader-settings-popover" id="reader-settings-panel"><div className="reader-setting-row"><span>Cỡ chữ</span><input type="range" min="16" max="28" value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} /><span className="reader-setting-value">{fontSize}px</span></div><div className="reader-setting-row"><span>Giãn dòng</span><input type="range" min="1.5" max="2.4" step="0.1" value={lineHeight} onChange={(event) => setLineHeight(Number(event.target.value))} /><span className="reader-setting-value">{lineHeight.toFixed(1)}</span></div><div><p className="muted" style={{ marginBottom: "0.45rem", fontSize: "0.76rem" }}>Màu nền</p><div className="reader-theme-list">{themes.map((theme) => <button className={readerTheme === theme.value ? "reader-theme-button reader-theme-button-active" : "reader-theme-button"} type="button" key={theme.value} onClick={() => setReaderTheme(theme.value)} aria-pressed={readerTheme === theme.value}>{theme.label}</button>)}</div></div></div> : null}
+          </div>
         </div>
       </div>
-      <div className="reader-heading">
-        <p className="eyebrow">Chương {data.chapter.number}</p>
-        <h1>{data.chapter.title}</h1>
-      </div>
-      <article className="reader-content" style={{ fontSize: `${fontSize}px`, lineHeight }}>
-        {data.chapter.content}
-      </article>
+      <div className="reader-heading"><p className="eyebrow">Chương {data.chapter.number}</p><h1>{chapterTitle}</h1></div>
+      <ReaderNarration
+        storySlug={data.story.slug}
+        chapterSlug={data.chapter.slug}
+        chapterNumber={data.chapter.number}
+        chapterTitle={chapterTitle}
+        narrationTitle={data.chapter.title}
+        content={content}
+        enabled={data.story.hasAudio}
+        fontSize={fontSize}
+        lineHeight={lineHeight}
+      />
       <nav className="reader-navigation" aria-label="Điều hướng chương">
-        {data.previous ? <Link href={routes.chapter(data.story.slug, data.previous.slug)}>← Chương trước</Link> : <span className="disabled">← Chương trước</span>}
-        {data.next ? <Link href={routes.chapter(data.story.slug, data.next.slug)}>Chương sau →</Link> : <span className="disabled">Chương sau →</span>}
+        {data.previous ? <Link href={routes.chapter(data.story.slug, data.previous.slug)}><Icon name="arrow-left" size={16} /> Chương trước</Link> : <span className="disabled">← Chương trước</span>}
+        {data.next ? <Link href={routes.chapter(data.story.slug, data.next.slug)}>Chương sau <Icon name="arrow-right" size={16} /></Link> : <span className="disabled">Chương sau →</span>}
       </nav>
     </section>
   );

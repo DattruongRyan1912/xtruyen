@@ -1,7 +1,29 @@
 import Link from "next/link";
-import { getHome, searchStories } from "@/lib/api";
+import {
+  getAudioStories,
+  getHome,
+  getStories,
+  getStory,
+  getTaxonomyStories,
+  searchStories,
+} from "@/lib/api";
 import { routes } from "@/lib/routes";
-import { StoryCard, StoryList } from "@/components/story-card";
+import { Icon } from "@/components/icons";
+import { SpotlightStage } from "@/components/spotlight-stage";
+import { LiveTicker } from "@/components/live-ticker";
+import { AudioShowcase } from "@/components/audio-showcase";
+import { HomeStoryTabs } from "@/components/home-story-tabs";
+import { GenreShowcase, type GenreCollection } from "@/components/genre-showcase";
+import {
+  StoryCard,
+  StoryList,
+  RankedStoryList,
+  LatestList,
+} from "@/components/story-card";
+import { HistoryPanel } from "@/components/history-panel";
+import { Reveal } from "@/components/animated/reveal";
+import { buildCuratedShelves, pickEditorialSpotlight } from "@/lib/presentation";
+import type { StorySummary, Taxonomy } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +33,23 @@ function one(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
 }
 
+async function loadTabStories(loader: () => Promise<{ items: StorySummary[] }>) {
+  try {
+    return (await loader()).items;
+  } catch {
+    return [];
+  }
+}
+
+async function loadGenreCollection(genre: Taxonomy): Promise<GenreCollection> {
+  try {
+    const result = await getTaxonomyStories("genres", genre.slug, "?page=1&pageSize=3&sort=views");
+    return { genre, stories: result.items.slice(0, 3), total: result.pagination.total };
+  } catch {
+    return { genre, stories: [], total: 0 };
+  }
+}
+
 export default async function HomePage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const search = one(params.s)?.trim();
@@ -18,34 +57,189 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
     const result = await searchStories(search);
     return (
       <div className="shell page-space">
-        <div className="page-heading"><p className="eyebrow">Tìm kiếm</p><h1>Kết quả cho “{search}”</h1><p className="muted">URL tương thích: <code>/?s=...&amp;post_type=wp-manga</code></p></div>
+        <div className="page-heading">
+          <p className="eyebrow">ค้นหานิยาย</p>
+          <h1>ผลลัพธ์สำหรับ “{search}”</h1>
+          <p className="muted">รายการนิยายที่ตรงกับคำค้นหาของคุณในคลัง NovellaThai</p>
+        </div>
         <StoryList stories={result.items} />
       </div>
     );
   }
 
-  const home = await getHome();
+  const [home, popularStories, completedStories, audioStories] = await Promise.all([
+    getHome(),
+    loadTabStories(() => getStories("?page=1&pageSize=10&sort=views")),
+    loadTabStories(() => getStories("?page=1&pageSize=10&sort=latest&status=completed")),
+    loadTabStories(() => getAudioStories("?page=1&pageSize=10&sort=latest")),
+  ]);
+
+  const rawGenreCollections = await Promise.all(home.genres.map(loadGenreCollection));
+  const genreCollections = [...rawGenreCollections].sort((a, b) => b.total - a.total);
+  const curatedShelves = buildCuratedShelves({
+    latest: home.latestUpdates,
+    popular: popularStories,
+    completed: completedStories,
+    audio: audioStories,
+  });
+
+  const latestTen = home.latestUpdates.slice(0, 10);
+  const genreEntries = await Promise.all(
+    latestTen.map(async (story) => {
+      try {
+        const detail = await getStory(story.slug);
+        return [story.id, detail?.genres || []] as const;
+      } catch {
+        return [story.id, [] as Taxonomy[]] as const;
+      }
+    })
+  );
+  const genreByStoryId: Record<string, Taxonomy[]> = Object.fromEntries(genreEntries);
+
+  const { lead, secondary, leaderboard } = pickEditorialSpotlight(
+    home.recommendations,
+    popularStories,
+    home.latestUpdates
+  );
+
+  const discoveryPills = [
+    { label: "อัปเดตล่าสุด", href: `${routes.catalog()}?sort=latest` },
+    { label: "ยอดนิยม", href: `${routes.catalog()}?sort=views` },
+    { label: "จบแล้ว", href: `${routes.catalog()}?status=completed&sort=latest` },
+    { label: "นิยายเสียง", href: `${routes.audio()}?sort=latest` },
+  ];
+
   return (
-    <div className="shell page-space">
-      <section className="hero-panel">
-        <div>
-          <p className="eyebrow">Đọc chữ · nghe audio · dữ liệu synthetic</p>
-          <h1>Đi tìm câu chuyện tiếp theo.</h1>
-          <p className="hero-copy">Một vertical slice server-rendered cho trải nghiệm khám phá, đọc truyện và điều hướng chương.</p>
-          <div className="button-row"><Link className="button button-primary" href={routes.catalog()}>Mở danh sách truyện</Link><Link className="button button-secondary" href={routes.tag("audio")}>Khám phá audio</Link></div>
+    <div className="shell page-space portal-root">
+      {/* 1. Editorial Spotlight Hero Stage 3D */}
+      <section className="portal-section portal-spotlight-section" aria-labelledby="portal-spotlight-title">
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">คัดสรรประจำวัน</p>
+            <h1 id="portal-spotlight-title" className="portal-hero-heading">
+              เรื่องเด่นน่าอ่าน
+            </h1>
+          </div>
+          <Link className="section-link" href={routes.catalog()}>
+            ดูคลังนิยายทั้งหมด <Icon name="arrow-right" size={15} />
+          </Link>
         </div>
-        <div className="hero-note"><span className="hero-note-icon">✦</span><strong>Prototype foundation</strong><span>Go API · Next.js SSR · route compatibility</span></div>
+
+        {lead ? (
+          <SpotlightStage lead={lead} secondary={secondary} />
+        ) : (
+          <div className="empty-state">ยังไม่มีนิยายแนะนำในขณะนี้</div>
+        )}
       </section>
 
-      <section className="content-section">
-        <div className="section-heading"><div><p className="eyebrow">Đề xuất</p><h2>Truyện nổi bật</h2></div><Link href={routes.catalog()}>Xem tất cả →</Link></div>
-        <div className="story-grid">{home.recommendations.map((story) => <StoryCard key={story.id} story={story} />)}</div>
-      </section>
+      {/* 2. Live Library Ticker (immediately after spotlight section) */}
+      <LiveTicker stories={latestTen} />
 
-      <div className="home-columns">
-        <section className="content-section"><div className="section-heading"><div><p className="eyebrow">Mới nhất</p><h2>Cập nhật gần đây</h2></div></div><StoryList stories={home.latestUpdates} /></section>
-        <aside className="sidebar"><div className="sidebar-section"><div className="section-heading"><h2>Thể loại</h2></div><div className="taxonomy-list">{home.genres.map((genre) => <Link key={genre.id} href={routes.genre(genre.slug)}>{genre.name}</Link>)}</div></div><div className="sidebar-section"><h2>Đang đọc</h2><p className="muted">Chưa có lịch sử trên thiết bị này.</p></div></aside>
+      {/* 3. Quick Discovery Strip */}
+      <nav className="portal-discovery-strip" aria-label="ทางลัดสำรวจนิยาย">
+        <span className="discovery-strip-label">
+          <Icon name="compass" size={15} />
+          <span>ค้นหาด่วน</span>
+        </span>
+        <div className="discovery-strip-pills">
+          {discoveryPills.map((pill) => (
+            <Link key={pill.href} href={pill.href} className="discovery-pill discovery-pill-primary">
+              {pill.label}
+            </Link>
+          ))}
+          {home.genres.slice(0, 6).map((genre) => (
+            <Link key={genre.id} href={routes.genre(genre.slug)} className="discovery-pill">
+              {genre.name}
+            </Link>
+          ))}
+        </div>
+      </nav>
+
+      {/* 4. Main 2-Column Feed & Sidebar */}
+      <div className="portal-two-col">
+        <div className="portal-main-col">
+          {/* Latest Updates */}
+          <section className="portal-section" aria-labelledby="portal-latest-title">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">อัปเดตรายวัน</p>
+                <h2 id="portal-latest-title" className="section-title-with-icon">
+                  <Icon name="flame" size={18} />
+                  <span>ตอนใหม่ล่าสุด</span>
+                </h2>
+              </div>
+              <Link className="section-link" href={`${routes.catalog()}?sort=latest`}>
+                อัปเดตทั้งหมด <Icon name="arrow-right" size={15} />
+              </Link>
+            </div>
+            <LatestList stories={latestTen} genreByStoryId={genreByStoryId} />
+          </section>
+
+          {/* Completed Stories */}
+          <section className="portal-section" aria-labelledby="portal-completed-title">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">อ่านจบครบทุกตอน</p>
+                <h2 id="portal-completed-title" className="section-title-with-icon">
+                  <Icon name="check" size={18} />
+                  <span>นิยายจบแล้วน่าอ่าน</span>
+                </h2>
+              </div>
+              <Link className="section-link" href={`${routes.catalog()}?status=completed&sort=latest`}>
+                คลังนิยายจบแล้ว <Icon name="arrow-right" size={15} />
+              </Link>
+            </div>
+            {completedStories.length > 0 ? (
+              <Reveal className="story-grid story-grid-portal">
+                {completedStories.slice(0, 4).map((story) => (
+                  <StoryCard key={story.id} story={story} />
+                ))}
+              </Reveal>
+            ) : (
+              <div className="empty-state">
+                ยังไม่มีนิยายสถานะจบแล้วในขณะนี้ ลองสำรวจเรื่องที่กำลังอัปเดตได้เลย
+              </div>
+            )}
+          </section>
+
+          {/* Audio Stories Strip with Sonic Ribbon */}
+          {audioStories.length > 0 ? (
+            <section className="portal-section" aria-labelledby="portal-audio-title">
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">โหมดฟังเสียง</p>
+                  <h2 id="portal-audio-title" className="section-title-with-icon">
+                    <Icon name="audio" size={18} />
+                    <span>นิยายเสียงแนะนำ</span>
+                  </h2>
+                </div>
+                <Link className="section-link" href={routes.audio()}>
+                  ฟังทั้งหมด <Icon name="arrow-right" size={15} />
+                </Link>
+              </div>
+              <AudioShowcase stories={audioStories} />
+            </section>
+          ) : null}
+        </div>
+
+        <aside className="portal-sidebar-col">
+          <HistoryPanel compact={true} />
+          <RankedStoryList stories={leaderboard} title="อันดับยอดนิยม" />
+        </aside>
       </div>
+
+      {/* 5. Genre Showcase */}
+      <GenreShowcase collections={genreCollections} curatedShelves={curatedShelves} />
+
+      {/* 6. Interactive Tabbed Explorer */}
+      <section className="portal-section" aria-label="คลังแนะนำตามหมวด">
+        <HomeStoryTabs
+          latest={home.latestUpdates}
+          popular={popularStories}
+          completed={completedStories}
+          audio={audioStories}
+        />
+      </section>
     </div>
   );
 }

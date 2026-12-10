@@ -47,6 +47,19 @@ export type AudioTrack = {
   mediaUrl?: string;
 };
 
+export type AudioCaptionCue = {
+  startSeconds: number;
+  endSeconds: number;
+  text: string;
+};
+
+export type AudioCaptionPayload = {
+  voice: string;
+  cached: boolean;
+  durationSeconds: number;
+  cues: AudioCaptionCue[];
+};
+
 export type ChapterDetail = {
   story: StorySummary;
   chapter: {
