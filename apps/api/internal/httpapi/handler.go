@@ -29,7 +29,8 @@ type Handler struct {
 	cacheInvalidator repository.CacheInvalidator
 	readyCheck       func(context.Context) error
 	onCacheError     func(error)
-	corsOrigin       string
+	originPolicy     *OriginPolicy
+	cookieDomain     string
 	appEnv           string
 	metrics          *observability.Metrics
 }
@@ -38,6 +39,7 @@ type HandlerOptions struct {
 	CacheInvalidator repository.CacheInvalidator
 	ReadyCheck       func(context.Context) error
 	OnCacheError     func(error)
+	CookieDomain     string
 }
 
 func NewHandler(catalog *service.Service, corsOrigin string) *Handler {
@@ -49,6 +51,14 @@ func NewFullHandler(catalog *service.Service, accounts *service.AccountService, 
 }
 
 func NewFullHandlerWithOptions(catalog *service.Service, accounts *service.AccountService, admin repository.AdminStore, limiter security.Limiter, corsOrigin, appEnv string, options HandlerOptions) *Handler {
+	originPolicy, err := ParseOriginPolicy(corsOrigin)
+	if err != nil {
+		originPolicy = &OriginPolicy{}
+	}
+	cookieDomain, err := ValidateCookieDomain(options.CookieDomain)
+	if err != nil {
+		cookieDomain = ""
+	}
 	return &Handler{
 		service:          catalog,
 		accounts:         accounts,
@@ -57,7 +67,8 @@ func NewFullHandlerWithOptions(catalog *service.Service, accounts *service.Accou
 		cacheInvalidator: options.CacheInvalidator,
 		readyCheck:       options.ReadyCheck,
 		onCacheError:     options.OnCacheError,
-		corsOrigin:       corsOrigin,
+		originPolicy:     originPolicy,
+		cookieDomain:     cookieDomain,
 		appEnv:           appEnv,
 		metrics:          observability.NewMetrics(),
 	}
@@ -73,9 +84,12 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		requestID = newRequestID()
 	}
 	writer.Header().Set("X-Request-ID", requestID)
-	if origin := allowedOrigin(request.Header.Get("Origin"), h.corsOrigin); origin != "" {
-		writer.Header().Set("Access-Control-Allow-Origin", origin)
-		writer.Header().Set("Access-Control-Allow-Credentials", "true")
+	originValues := request.Header.Values("Origin")
+	if len(originValues) == 1 {
+		if origin := h.originPolicy.Match(originValues[0]); origin != "" {
+			writer.Header().Set("Access-Control-Allow-Origin", origin)
+			writer.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
 	}
 	writer.Header().Set("Vary", "Origin")
 	writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Request-ID, X-CSRF-Token")
@@ -91,6 +105,12 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if request.Method == http.MethodOptions {
 		writer.WriteHeader(http.StatusNoContent)
 		return
+	}
+	if isStateChangingMethod(request.Method) && len(originValues) > 0 {
+		if len(originValues) != 1 || h.originPolicy.Match(originValues[0]) == "" {
+			writeError(writer, requestID, http.StatusForbidden, "ORIGIN_FORBIDDEN", "Origin is not allowed", nil)
+			return
+		}
 	}
 	path := strings.Trim(request.URL.Path, "/")
 	if path == "metrics" {
@@ -406,7 +426,7 @@ func (h *Handler) handleAuth(writer http.ResponseWriter, request *http.Request, 
 			handleServiceError(writer, requestID, err)
 			return
 		}
-		h.setCookie(writer, request, service.SessionCookie, "", true, -1)
+		h.clearCookie(writer, request, service.SessionCookie, true)
 		writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]bool{"loggedOut": true}})
 		return
 	}
@@ -860,8 +880,38 @@ func (h *Handler) setCSRF(writer http.ResponseWriter, request *http.Request) {
 }
 
 func (h *Handler) setCookie(writer http.ResponseWriter, request *http.Request, name, value string, httpOnly bool, maxAge int) {
-	secure := h.appEnv == "production" && isSecureRequest(request)
-	http.SetCookie(writer, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: httpOnly, Secure: secure, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(writer, &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/",
+		Domain:   h.cookieDomain,
+		MaxAge:   maxAge,
+		HttpOnly: httpOnly,
+		Secure:   h.isSecureCookie(request),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (h *Handler) clearCookie(writer http.ResponseWriter, request *http.Request, name string, httpOnly bool) {
+	http.SetCookie(writer, &http.Cookie{
+		Name:     name,
+		Value:    "",
+		Path:     "/",
+		Domain:   h.cookieDomain,
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0).UTC(),
+		HttpOnly: httpOnly,
+		Secure:   h.isSecureCookie(request),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (h *Handler) isSecureCookie(request *http.Request) bool {
+	return h.appEnv == "production" || isSecureRequest(request)
+}
+
+func isStateChangingMethod(method string) bool {
+	return method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete
 }
 
 func isSecureRequest(request *http.Request) bool {
@@ -962,19 +1012,6 @@ func validRequestID(value string) bool {
 
 func validDeviceID(value string) bool {
 	return len(value) >= 16 && len(value) <= 100 && validRequestID(value)
-}
-
-func allowedOrigin(requestOrigin, configured string) string {
-	if configured == "*" {
-		return "*"
-	}
-	for _, candidate := range strings.Split(configured, ",") {
-		candidate = strings.TrimSpace(candidate)
-		if candidate != "" && candidate == requestOrigin {
-			return candidate
-		}
-	}
-	return ""
 }
 
 type trackingWriter struct {
