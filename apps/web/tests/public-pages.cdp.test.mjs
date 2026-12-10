@@ -332,10 +332,13 @@ async function runTests() {
 
     // Search results & empty state behavior (A01/A02)
     await setViewport(cdp, 1440, 900);
-    await navigateAndWait(cdp, `${BASE_URL}/truyen/?s=__novellathai_no_match_999__`);
+    await navigateAndWait(cdp, `${BASE_URL}/?s=${encodeURIComponent("Wave 1 Public Story 01")}&post_type=wp-manga`);
+    const hitSearchText = await cdp.evaluate(`document.body.innerText || ''`);
+    assert.ok(hitSearchText.includes("Wave 1 Public Story 01"), "Search query must render matching story title");
+    await navigateAndWait(cdp, `${BASE_URL}/?s=__novellathai_no_match_999__&post_type=wp-manga`);
     const emptySearchText = await cdp.evaluate(`document.body.innerText || ''`);
     assert.ok(emptySearchText.includes("ไม่พบนิยายที่ตรงกับเงื่อนไข"), "Empty search must render Thai empty state copy");
-    console.log("PASS A01-A04 (All public routes across 1440/768/390, th-TH, 0 Vietnamese UI leaks, search empty state, 0 overflow, 0 errors)");
+    console.log("PASS A01-A04 (All public routes across 1440/768/390, th-TH, 0 Vietnamese UI leaks, search hit/empty state, 0 overflow, 0 errors)");
 
     // 3. Light/Dark WCAG AA + dLayout === 0 on /truyen/
     await setViewport(cdp, 1440, 900);
