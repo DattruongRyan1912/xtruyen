@@ -1,0 +1,16 @@
+.git
+.next
+node_modules
+data
+tools
+ui-snapshots
+docs
+**/*.log
+**/.DS_Store
+apps/web/.next
+apps/web/node_modules
+apps/api/bin
+apps/worker
+.env
+.env.*
+!.env.example

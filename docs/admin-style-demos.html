@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NovellaThai Admin CMS — 4 Demo Thiết Kế Giao Diện Phổ Biến</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page-bg: #f4f4f6;
+      --page-surface: #ffffff;
+      --page-text: #111827;
+      --page-muted: #6b7280;
+      --page-border: #e5e7eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--page-bg);
+      color: var(--page-text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.5;
+    }
+    .interactive-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.75rem 1.5rem;
+      background: #18181b;
+      color: #f4f4f5;
+      font-size: 0.875rem;
+    }
+    .interactive-banner a {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.4rem 0.85rem;
+      border-radius: 6px;
+      background: #ffffff;
+      color: #111827;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .page-header {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 2rem 1.5rem 1.25rem;
+    }
+    .page-header h1 {
+      margin: 0 0 0.4rem;
+      font-size: 1.75rem;
+      letter-spacing: -0.02em;
+    }
+    .page-header p {
+      margin: 0;
+      color: var(--page-muted);
+      font-size: 0.95rem;
+      max-width: 72ch;
+    }
+    .jump-nav {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.95);
+      border-top: 1px solid var(--page-border);
+      border-bottom: 1px solid var(--page-border);
+    }
+    .jump-nav-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 0.65rem 1.5rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .jump-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .jump-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.42rem 0.85rem;
+      border: 1px solid var(--page-border);
+      border-radius: 6px;
+      background: #ffffff;
+      color: #374151;
+      font-size: 0.84rem;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .jump-tab:hover,
+    .jump-tab.is-active {
+      border-color: #111827;
+      background: #111827;
+      color: #ffffff;
+    }
+    .mode-controls {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+    }
+    .mode-btn {
+      padding: 0.38rem 0.75rem;
+      border: 1px solid var(--page-border);
+      border-radius: 6px;
+      background: #ffffff;
+      color: #374151;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mode-btn.is-active {
+      background: #4f46e5;
+      border-color: #4f46e5;
+      color: #ffffff;
+    }
+    .demos-container {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 1.5rem 1.5rem 4rem;
+      display: grid;
+      gap: 2.75rem;
+    }
+    .demo-section {
+      display: grid;
+      gap: 0.9rem;
+    }
+    .demo-section.is-hidden {
+      display: none;
+    }
+    .demo-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .demo-meta h2 {
+      margin: 0 0 0.25rem;
+      font-size: 1.25rem;
+      letter-spacing: -0.015em;
+    }
+    .demo-meta p {
+      margin: 0;
+      color: var(--page-muted);
+      font-size: 0.9rem;
+      max-width: 78ch;
+    }
+    .demo-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+    }
+    .demo-tag {
+      padding: 0.22rem 0.55rem;
+      border-radius: 5px;
+      background: #e5e7eb;
+      color: #374151;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+
+    /* Shared Mockup Shell Anatomy */
+    .mockup-frame {
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--m-border);
+      background: var(--m-bg);
+      color: var(--m-text);
+      display: grid;
+      grid-template-columns: 236px minmax(0, 1fr);
+      min-height: 580px;
+    }
+    .m-sidebar {
+      background: var(--m-side-bg);
+      color: var(--m-side-text);
+      border-right: 1px solid var(--m-side-border);
+      padding: 1.1rem 0.85rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.15rem;
+    }
+    .m-brand {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.15rem 0.35rem;
+    }
+    .m-brand-badge {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      background: var(--m-accent);
+      color: var(--m-accent-fg);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 0.85rem;
+      flex-shrink: 0;
+    }
+    .m-brand-title {
+      font-weight: 700;
+      font-size: 0.92rem;
+      line-height: 1.2;
+    }
+    .m-brand-sub {
+      font-size: 0.7rem;
+      opacity: 0.72;
+    }
+    .m-nav-group {
+      display: grid;
+      gap: 0.2rem;
+    }
+    .m-nav-label {
+      padding: 0.25rem 0.55rem;
+      font-size: 0.66rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      opacity: 0.58;
+    }
+    .m-nav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.46rem 0.6rem;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: var(--m-side-text);
+      opacity: 0.82;
+    }
+    .m-nav-item.active {
+      background: var(--m-side-active-bg);
+      color: var(--m-side-active-fg);
+      opacity: 1;
+      font-weight: 600;
+    }
+    .m-nav-pill {
+      padding: 0.1rem 0.42rem;
+      border-radius: 4px;
+      background: var(--m-pill-bg);
+      color: var(--m-pill-fg);
+      font-size: 0.68rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .m-side-footer {
+      margin-top: auto;
+      padding: 0.65rem 0.55rem 0;
+      border-top: 1px solid var(--m-side-border);
+      font-size: 0.75rem;
+      opacity: 0.78;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .m-main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .m-topbar {
+      height: 54px;
+      padding: 0 1.35rem;
+      border-bottom: 1px solid var(--m-border);
+      background: var(--m-card);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .m-crumb {
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+    .m-crumb span {
+      color: var(--m-muted);
+      font-weight: 500;
+    }
+    .m-top-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+    }
+    .m-search-fake {
+      padding: 0.34rem 0.7rem;
+      border: 1px solid var(--m-border);
+      border-radius: 6px;
+      background: var(--m-bg);
+      color: var(--m-muted);
+      font-size: 0.78rem;
+      min-width: 190px;
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .m-btn {
+      padding: 0.38rem 0.78rem;
+      border-radius: 6px;
+      border: 1px solid var(--m-border);
+      background: var(--m-card);
+      color: var(--m-text);
+      font-size: 0.78rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .m-btn-primary {
+      background: var(--m-accent);
+      border-color: var(--m-accent);
+      color: var(--m-accent-fg);
+    }
+
+    .m-body {
+      padding: 1.25rem 1.35rem;
+      display: grid;
+      gap: 1.1rem;
+    }
+    .m-kpi-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.8rem;
+    }
+    .m-kpi {
+      background: var(--m-card);
+      border: 1px solid var(--m-border);
+      border-radius: 8px;
+      padding: 0.85rem 0.95rem;
+      display: grid;
+      gap: 0.2rem;
+    }
+    .m-kpi-label {
+      color: var(--m-muted);
+      font-size: 0.73rem;
+      font-weight: 600;
+    }
+    .m-kpi-val {
+      font-size: 1.32rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+    .m-kpi-sub {
+      font-size: 0.72rem;
+      color: var(--m-positive);
+      font-weight: 600;
+    }
+
+    .m-panel {
+      background: var(--m-card);
+      border: 1px solid var(--m-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .m-panel-head {
+      padding: 0.8rem 1rem;
+      border-bottom: 1px solid var(--m-border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .m-panel-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+    }
+    .m-filters {
+      display: flex;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+    .m-filter-chip {
+      padding: 0.25rem 0.6rem;
+      border-radius: 5px;
+      border: 1px solid var(--m-border);
+      background: var(--m-bg);
+      color: var(--m-muted);
+      font-size: 0.73rem;
+      font-weight: 600;
+    }
+    .m-filter-chip.active {
+      background: var(--m-accent-soft);
+      border-color: var(--m-accent-border);
+      color: var(--m-accent-text);
+    }
+
+    .m-table-wrap {
+      overflow-x: auto;
+    }
+    table.m-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+      text-align: left;
+    }
+    .m-table th {
+      padding: 0.62rem 0.9rem;
+      font-size: 0.71rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--m-muted);
+      border-bottom: 1px solid var(--m-border);
+      background: var(--m-table-head);
+    }
+    .m-table td {
+      padding: 0.68rem 0.9rem;
+      border-bottom: 1px solid var(--m-border);
+      vertical-align: middle;
+    }
+    .m-table tr:last-child td {
+      border-bottom: 0;
+    }
+    .m-story-cell {
+      display: grid;
+      gap: 0.12rem;
+    }
+    .m-story-name {
+      font-weight: 650;
+      color: var(--m-text);
+    }
+    .m-story-sub {
+      font-size: 0.72rem;
+      color: var(--m-muted);
+    }
+    .m-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.16rem 0.5rem;
+      border-radius: 5px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .m-badge-ok { background: var(--m-ok-bg); color: var(--m-ok-fg); }
+    .m-badge-warn { background: var(--m-warn-bg); color: var(--m-warn-fg); }
+    .m-badge-info { background: var(--m-info-bg); color: var(--m-info-fg); }
+    .m-row-actions {
+      display: inline-flex;
+      gap: 0.35rem;
+    }
+    .m-mini-btn {
+      padding: 0.22rem 0.5rem;
+      border-radius: 5px;
+      border: 1px solid var(--m-border);
+      background: var(--m-card);
+      color: var(--m-text);
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+
+    .m-bottom-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 0.9rem;
+    }
+    .m-queue-list {
+      padding: 0.75rem 1rem;
+      display: grid;
+      gap: 0.65rem;
+    }
+    .m-queue-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.55rem 0.7rem;
+      border: 1px solid var(--m-border);
+      border-radius: 6px;
+      background: var(--m-bg);
+      font-size: 0.78rem;
+    }
+    .m-progress {
+      width: 100px;
+      height: 6px;
+      border-radius: 4px;
+      background: var(--m-border);
+      overflow: hidden;
+    }
+    .m-progress > span {
+      display: block;
+      height: 100%;
+      background: var(--m-accent);
+    }
+
+    /* STYLE 1: Classic SaaS Crisp (Tailwind / Shadcn Slate) */
+    .theme-slate {
+      --m-bg: #f8fafc;
+      --m-card: #ffffff;
+      --m-text: #0f172a;
+      --m-muted: #64748b;
+      --m-border: #e2e8f0;
+      --m-side-bg: #0f172a;
+      --m-side-text: #e2e8f0;
+      --m-side-border: #1e293b;
+      --m-side-active-bg: #1e293b;
+      --m-side-active-fg: #ffffff;
+      --m-accent: #2563eb;
+      --m-accent-fg: #ffffff;
+      --m-accent-soft: #eff6ff;
+      --m-accent-border: #bfdbfe;
+      --m-accent-text: #1d4ed8;
+      --m-pill-bg: #1e3a8a;
+      --m-pill-fg: #dbeafe;
+      --m-table-head: #f8fafc;
+      --m-positive: #059669;
+      --m-ok-bg: #ecfdf5;
+      --m-ok-fg: #047857;
+      --m-warn-bg: #fffbeb;
+      --m-warn-fg: #b45309;
+      --m-info-bg: #eff6ff;
+      --m-info-fg: #1d4ed8;
+    }
+
+    /* STYLE 2: Modern Soft Neutral (Stripe / Cal.com) */
+    .theme-neutral {
+      --m-bg: #f9fafb;
+      --m-card: #ffffff;
+      --m-text: #111827;
+      --m-muted: #6b7280;
+      --m-border: #e5e7eb;
+      --m-side-bg: #ffffff;
+      --m-side-text: #374151;
+      --m-side-border: #e5e7eb;
+      --m-side-active-bg: #eef2ff;
+      --m-side-active-fg: #4338ca;
+      --m-accent: #4f46e5;
+      --m-accent-fg: #ffffff;
+      --m-accent-soft: #eef2ff;
+      --m-accent-border: #c7d2fe;
+      --m-accent-text: #4338ca;
+      --m-pill-bg: #e0e7ff;
+      --m-pill-fg: #3730a3;
+      --m-table-head: #f9fafb;
+      --m-positive: #047857;
+      --m-ok-bg: #f0fdf4;
+      --m-ok-fg: #15803d;
+      --m-warn-bg: #fefce8;
+      --m-warn-fg: #a16207;
+      --m-info-bg: #eef2ff;
+      --m-info-fg: #4338ca;
+    }
+
+    /* STYLE 3: Editorial Paper CMS (Notion / Ghost) */
+    .theme-paper {
+      --m-bg: #f8f6f1;
+      --m-card: #ffffff;
+      --m-text: #1c1917;
+      --m-muted: #78716c;
+      --m-border: #e7e2d8;
+      --m-side-bg: #f3f0e8;
+      --m-side-text: #292524;
+      --m-side-border: #e7e2d8;
+      --m-side-active-bg: #ffffff;
+      --m-side-active-fg: #9b2c38;
+      --m-accent: #9b2c38;
+      --m-accent-fg: #ffffff;
+      --m-accent-soft: #fdf2f3;
+      --m-accent-border: #f3c6cb;
+      --m-accent-text: #881f2b;
+      --m-pill-bg: #f3c6cb;
+      --m-pill-fg: #781924;
+      --m-table-head: #faf8f4;
+      --m-positive: #1f6f50;
+      --m-ok-bg: #ecf6f1;
+      --m-ok-fg: #1f6f50;
+      --m-warn-bg: #fdf6ea;
+      --m-warn-fg: #9a5514;
+      --m-info-bg: #f4f1ea;
+      --m-info-fg: #44403c;
+    }
+
+    /* STYLE 4: High-Density Console (Linear / Vercel Dark) */
+    .theme-linear {
+      --m-bg: #09090b;
+      --m-card: #111114;
+      --m-text: #f4f4f5;
+      --m-muted: #a1a1aa;
+      --m-border: #27272a;
+      --m-side-bg: #0c0c0f;
+      --m-side-text: #d4d4d8;
+      --m-side-border: #27272a;
+      --m-side-active-bg: #1e1e24;
+      --m-side-active-fg: #ffffff;
+      --m-accent: #e4e4e7;
+      --m-accent-fg: #09090b;
+      --m-accent-soft: #1f1f27;
+      --m-accent-border: #3f3f46;
+      --m-accent-text: #f4f4f5;
+      --m-pill-bg: #27272a;
+      --m-pill-fg: #f4f4f5;
+      --m-table-head: #141418;
+      --m-positive: #4ade80;
+      --m-ok-bg: rgba(34, 197, 94, 0.14);
+      --m-ok-fg: #86efac;
+      --m-warn-bg: rgba(245, 158, 11, 0.15);
+      --m-warn-fg: #fcd34d;
+      --m-info-bg: rgba(99, 102, 241, 0.18);
+      --m-info-fg: #c7d2fe;
+    }
+
+    @media (max-width: 960px) {
+      .mockup-frame {
+        grid-template-columns: 1fr;
+      }
+      .m-sidebar {
+        border-right: 0;
+        border-bottom: 1px solid var(--m-side-border);
+      }
+      .m-kpi-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .m-bottom-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="interactive-banner" id="full-banner">
+    <span>Đang xem bản tĩnh trong trình kiểm tra. Mở bản đầy đủ để lọc nhanh hoặc phóng to so sánh 4 phong cách Admin.</span>
+    <a href="/docs/admin-style-demos.html" target="_blank" rel="noopener">Mở bản đầy đủ (Tương tác) ↗</a>
+  </div>
+
+  <header class="page-header">
+    <h1>NovellaThai Admin Studio — 4 Phong Cách Giao Diện Quản Trị Phổ Biến</h1>
+    <p>
+      Toàn bộ 4 mẫu bên dưới đều hiển thị bằng tiếng Việt chuẩn bối cảnh vận hành thực tế của NovellaThai (Kho truyện, Thể loại, Upload bìa, Audio TTS Local, AI Dịch, Hàng đợi Job &amp; Kiểm duyệt). Bạn xem trực tiếp và chọn số phong cách ưng ý nhất (hoặc phối màu từ mẫu này với bố cục mẫu khác).
+    </p>
+  </header>
+
+  <nav class="jump-nav" aria-label="Điều hướng nhanh mẫu giao diện">
+    <div class="jump-nav-inner">
+      <div class="jump-tabs">
+        <a class="jump-tab is-active" href="#style-1" data-filter="all">Tất cả 4 mẫu</a>
+        <a class="jump-tab" href="#style-1" data-filter="style-1">1. SaaS Slate (Tailwind/Shadcn)</a>
+        <a class="jump-tab" href="#style-2" data-filter="style-2">2. Soft Neutral (Stripe/Cal)</a>
+        <a class="jump-tab" href="#style-3" data-filter="style-3">3. Editorial Paper (Notion/Ghost)</a>
+        <a class="jump-tab" href="#style-4" data-filter="style-4">4. Console Dark (Linear/Vercel)</a>
+      </div>
+      <div class="mode-controls">
+        <button type="button" class="mode-btn is-active" id="btn-show-all">Xem tất cả</button>
+        <button type="button" class="mode-btn" id="btn-focus-one">Xem từng mẫu lớn</button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="demos-container">
+    <!-- DEMO 1: CLASSIC SAAS CRISP -->
+    <section class="demo-section" id="style-1" data-style-id="style-1">
+      <div class="demo-meta">
+        <div>
+          <h2>Mẫu 1 — Classic SaaS Crisp (Tailwind UI / Shadcn Slate)</h2>
+          <p>Sidebar xanh đen phân tách rõ với vùng làm việc trắng xám nhẹ. Dễ làm quen ngay từ lần đầu, nhìn rõ trạng thái truyện, hàng đợi duyệt và tiến trình Audio TTS.</p>
+        </div>
+        <div class="demo-tags">
+          <span class="demo-tag">Dễ dùng nhất</span>
+          <span class="demo-tag">Sidebar tối + Nền sáng</span>
+          <span class="demo-tag">Hợp vận hành hàng ngày</span>
+        </div>
+      </div>
+
+      <div class="mockup-frame theme-slate">
+        <aside class="m-sidebar">
+          <div class="m-brand">
+            <div class="m-brand-badge">N</div>
+            <div>
+              <div class="m-brand-title">NovellaThai CMS</div>
+              <div class="m-brand-sub">Cổng Quản Trị Nội Dung</div>
+            </div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Tổng quan</div>
+            <div class="m-nav-item active"><span>Bảng điều khiển</span></div>
+            <div class="m-nav-item"><span>Thống kê &amp; SEO</span></div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Kho nội dung</div>
+            <div class="m-nav-item"><span>Quản lý Truyện</span><span class="m-nav-pill">146</span></div>
+            <div class="m-nav-item"><span>Thể loại &amp; Tác giả</span></div>
+            <div class="m-nav-item"><span>Kho Ảnh bìa Upload</span></div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Pipeline &amp; Cộng đồng</div>
+            <div class="m-nav-item"><span>Audio TTS Local</span><span class="m-nav-pill">3</span></div>
+            <div class="m-nav-item"><span>Crawler &amp; AI Dịch</span></div>
+            <div class="m-nav-item"><span>Bình luận &amp; Báo lỗi</span><span class="m-nav-pill">12</span></div>
+            <div class="m-nav-item"><span>Người dùng &amp; Audit</span></div>
+          </div>
+          <div class="m-side-footer">
+            <span>admin@novellathai.com</span>
+            <span>ADMIN</span>
+          </div>
+        </aside>
+
+        <div class="m-main">
+          <div class="m-topbar">
+            <div class="m-crumb">Admin / <span>Kho Truyện &amp; Vận hành TTS</span></div>
+            <div class="m-top-actions">
+              <div class="m-search-fake"><span>Tìm truyện, slug, user…</span><span>⌘K</span></div>
+              <span class="m-btn">Xoá Cache</span>
+              <span class="m-btn m-btn-primary">+ Đăng truyện mới</span>
+            </div>
+          </div>
+
+          <div class="m-body">
+            <div class="m-kpi-row">
+              <div class="m-kpi"><span class="m-kpi-label">Tổng số truyện</span><span class="m-kpi-val">146</span><span class="m-kpi-sub">+8 truyện tuần này</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Tổng số chương</span><span class="m-kpi-val">48,769</span><span class="m-kpi-sub">98.4% đã xuất bản</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Bình luận &amp; Báo lỗi</span><span class="m-kpi-val">12</span><span class="m-kpi-sub">Cần kiểm duyệt ngay</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Audio TTS Local</span><span class="m-kpi-val">3 job</span><span class="m-kpi-sub">Edge-TTS th-TH đang chạy</span></div>
+            </div>
+
+            <div class="m-panel">
+              <div class="m-panel-head">
+                <span class="m-panel-title">Danh sách Truyện gần đây</span>
+                <div class="m-filters">
+                  <span class="m-filter-chip active">Tất cả (146)</span>
+                  <span class="m-filter-chip">Đang ra</span>
+                  <span class="m-filter-chip">Hoàn thành</span>
+                  <span class="m-filter-chip">Có Audio</span>
+                </div>
+              </div>
+              <div class="m-table-wrap">
+                <table class="m-table">
+                  <thead>
+                    <tr>
+                      <th>Tác phẩm</th>
+                      <th>Thể loại</th>
+                      <th>Chương</th>
+                      <th>Trạng thái</th>
+                      <th>Audio TTS</th>
+                      <th>Thao tác nhanh</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><div class="m-story-cell"><span class="m-story-name">ราชันยุทธ์บุกเบิกแดนเถื่อน</span><span class="m-story-sub">Khai Hoang · SLUG: ra-chan-yut</span></div></td>
+                      <td>Huyền Huyễn</td>
+                      <td>2,690</td>
+                      <td><span class="m-badge m-badge-ok">Hoàn thành</span></td>
+                      <td><span class="m-badge m-badge-info">120/2,690</span></td>
+                      <td><div class="m-row-actions"><span class="m-mini-btn">Chương</span><span class="m-mini-btn">Sửa</span><span class="m-mini-btn">TTS</span></div></td>
+                    </tr>
+                    <tr>
+                      <td><div class="m-story-cell"><span class="m-story-name">Xuyên Tới Năm Mất Mùa, Ta Trữ Lương</span><span class="m-story-sub">Tác giả TH · Đã upload bìa nội bộ</span></div></td>
+                      <td>Điền Văn</td>
+                      <td>184</td>
+                      <td><span class="m-badge m-badge-warn">Đang ra</span></td>
+                      <td><span class="m-badge m-badge-ok">Sẵn sàng</span></td>
+                      <td><div class="m-row-actions"><span class="m-mini-btn">Chương</span><span class="m-mini-btn">Sửa</span><span class="m-mini-btn">TTS</span></div></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="m-bottom-grid">
+              <div class="m-panel">
+                <div class="m-panel-head"><span class="m-panel-title">Hàng đợi Worker &amp; TTS Local</span><span class="m-btn">Tạo Batch TTS</span></div>
+                <div class="m-queue-list">
+                  <div class="m-queue-item"><span>[TTS Edge Local] Chương 10–25 · Voice Premwadee</span><div class="m-progress"><span style="width: 72%"></span></div><strong>72%</strong></div>
+                  <div class="m-queue-item"><span>[AI Dịch TH] 15 chương mới · Gemini/Local</span><div class="m-progress"><span style="width: 45%"></span></div><strong>45%</strong></div>
+                </div>
+              </div>
+              <div class="m-panel">
+                <div class="m-panel-head"><span class="m-panel-title">Nhật ký &amp; Báo lỗi mới</span></div>
+                <div class="m-queue-list">
+                  <div class="m-queue-item"><span>User #41 báo lỗi thiếu chữ Chương 88</span><span class="m-badge m-badge-warn">Mới</span></div>
+                  <div class="m-queue-item"><span>Admin cập nhật thể loại Đô Thị</span><span class="m-badge m-badge-ok">Audit OK</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DEMO 2: MODERN SOFT NEUTRAL -->
+    <section class="demo-section" id="style-2" data-style-id="style-2">
+      <div class="demo-meta">
+        <div>
+          <h2>Mẫu 2 — Modern Soft Neutral (Stripe / Cal.com Studio)</h2>
+          <p>Tất cả giao diện nền sáng nhẹ nhàng đồng nhất (sidebar trắng viền mảnh 1px), nhiều khoảng thở giữa bảng và nút. Phù hợp nhất khi biên tập truyện và ngồi duyệt lâu mà không mỏi mắt.</p>
+        </div>
+        <div class="demo-tags">
+          <span class="demo-tag">Sáng thoáng nhẹ mắt</span>
+          <span class="demo-tag">Phong cách Stripe / Cal.com</span>
+          <span class="demo-tag">Ít tương phản gắt</span>
+        </div>
+      </div>
+
+      <div class="mockup-frame theme-neutral">
+        <aside class="m-sidebar">
+          <div class="m-brand">
+            <div class="m-brand-badge">N</div>
+            <div>
+              <div class="m-brand-title">NovellaThai Studio</div>
+              <div class="m-brand-sub">Biên tập &amp; Vận hành</div>
+            </div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Workspace</div>
+            <div class="m-nav-item active"><span>Tổng quan</span></div>
+            <div class="m-nav-item"><span>Kho Truyện</span><span class="m-nav-pill">146</span></div>
+            <div class="m-nav-item"><span>Thể loại / Tác giả / Tag</span></div>
+            <div class="m-nav-item"><span>Thư viện Ảnh bìa</span></div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Sản xuất nội dung</div>
+            <div class="m-nav-item"><span>Studio Audio TTS</span><span class="m-nav-pill">Local</span></div>
+            <div class="m-nav-item"><span>Crawler &amp; AI Dịch</span></div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Hệ thống</div>
+            <div class="m-nav-item"><span>Bình luận &amp; Báo lỗi</span><span class="m-nav-pill">12</span></div>
+            <div class="m-nav-item"><span>Thành viên &amp; RBAC</span></div>
+            <div class="m-nav-item"><span>Audit Logs &amp; SEO</span></div>
+          </div>
+          <div class="m-side-footer">
+            <span>admin@novellathai.com</span>
+            <span>v3.0</span>
+          </div>
+        </aside>
+
+        <div class="m-main">
+          <div class="m-topbar">
+            <div class="m-crumb">Tổng quan / <span>Quản trị sản xuất NovellaThai</span></div>
+            <div class="m-top-actions">
+              <div class="m-search-fake"><span>Tìm nhanh mọi thứ…</span><span>⌘K</span></div>
+              <span class="m-btn m-btn-primary">+ Tạo truyện mới</span>
+            </div>
+          </div>
+
+          <div class="m-body">
+            <div class="m-kpi-row">
+              <div class="m-kpi"><span class="m-kpi-label">Truyện đang public</span><span class="m-kpi-val">146</span><span class="m-kpi-sub">12 thể loại đã gắn SEO</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Lượt đọc tích luỹ</span><span class="m-kpi-val">7.04M</span><span class="m-kpi-sub">+4.2% so với 7 ngày trước</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Hàng đợi duyệt</span><span class="m-kpi-val">12</span><span class="m-kpi-sub">8 bình luận · 4 báo lỗi</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">File âm thanh Local</span><span class="m-kpi-val">342 MP3</span><span class="m-kpi-sub">Sẵn sàng đồng bộ VPS</span></div>
+            </div>
+
+            <div class="m-panel">
+              <div class="m-panel-head">
+                <span class="m-panel-title">Hàng đợi biên tập &amp; đồng bộ truyện</span>
+                <div class="m-filters">
+                  <span class="m-filter-chip active">Cần xử lý</span>
+                  <span class="m-filter-chip">Đang dịch AI</span>
+                  <span class="m-filter-chip">Đang tạo TTS</span>
+                </div>
+              </div>
+              <div class="m-table-wrap">
+                <table class="m-table">
+                  <thead>
+                    <tr>
+                      <th>Tác phẩm</th>
+                      <th>Chuyên mục</th>
+                      <th>Tiến độ dịch</th>
+                      <th>Audio Local</th>
+                      <th>Hành động</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><div class="m-story-cell"><span class="m-story-name">ย้อนเวลาสู่ยุค 70: แต่งงานกับพระรองตัวซวย</span><span class="m-story-sub">Dạ Tử Vũ · 396 chương</span></div></td>
+                      <td>Ngôn Tình · Niên Đại</td>
+                      <td><span class="m-badge m-badge-ok">100% Tiếng Thái</span></td>
+                      <td><span class="m-badge m-badge-info">Đã có 48 chương</span></td>
+                      <td><div class="m-row-actions"><span class="m-mini-btn">Mở danh sách chương</span><span class="m-mini-btn">Tạo TTS</span></div></td>
+                    </tr>
+                    <tr>
+                      <td><div class="m-story-cell"><span class="m-story-name">Lưu Đày Thần Y Mang Theo Không Gian</span><span class="m-story-sub">Mộng Huyễn · 420 chương</span></div></td>
+                      <td>Huyền Huyễn</td>
+                      <td><span class="m-badge m-badge-warn">Còn 14 chương thô</span></td>
+                      <td><span class="m-badge m-badge-warn">Chờ synth</span></td>
+                      <td><div class="m-row-actions"><span class="m-mini-btn">Dịch tiếp AI</span><span class="m-mini-btn">Sửa bìa</span></div></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DEMO 3: EDITORIAL PAPER CMS -->
+    <section class="demo-section" id="style-3" data-style-id="style-3">
+      <div class="demo-meta">
+        <div>
+          <h2>Mẫu 3 — Editorial Paper CMS (Notion / Ghost)</h2>
+          <p>Đồng điệu DNA giấy ấm &amp; đỏ son của NovellaThai nhưng tối giản gọn gàng hơn trang độc giả, ưu tiên không gian đọc chữ, soạn chương và chỉnh sửa meta truyện cực mượt.</p>
+        </div>
+        <div class="demo-tags">
+          <span class="demo-tag">Đồng bộ tone NovellaThai</span>
+          <span class="demo-tag">Dịu mắt kiểu giấy</span>
+          <span class="demo-tag">Tập trung biên tập chữ</span>
+        </div>
+      </div>
+
+      <div class="mockup-frame theme-paper">
+        <aside class="m-sidebar">
+          <div class="m-brand">
+            <div class="m-brand-badge">N</div>
+            <div>
+              <div class="m-brand-title">Tòa Soạn NovellaThai</div>
+              <div class="m-brand-sub">Admin Biên Tập</div>
+            </div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Xuất bản</div>
+            <div class="m-nav-item active"><span>Bàn làm việc</span></div>
+            <div class="m-nav-item"><span>Kho Truyện</span><span class="m-nav-pill">146</span></div>
+            <div class="m-nav-item"><span>Thể loại &amp; Tác giả</span></div>
+            <div class="m-nav-item"><span>Media / Ảnh bìa</span></div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Studio tự động</div>
+            <div class="m-nav-item"><span>Phòng thu Audio TTS</span></div>
+            <div class="m-nav-item"><span>Dịch thuật &amp; Crawler</span></div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Quản trị</div>
+            <div class="m-nav-item"><span>Bình luận &amp; Góp ý</span></div>
+            <div class="m-nav-item"><span>Tài khoản &amp; Phân quyền</span></div>
+            <div class="m-nav-item"><span>Lịch sử thao tác &amp; SEO</span></div>
+          </div>
+          <div class="m-side-footer">
+            <span>admin@novellathai.com</span>
+            <span>Editor+</span>
+          </div>
+        </aside>
+
+        <div class="m-main">
+          <div class="m-topbar">
+            <div class="m-crumb">Tòa soạn / <span>Quản lý xuất bản &amp; Thể loại</span></div>
+            <div class="m-top-actions">
+              <span class="m-btn">Xem Public Site ↗</span>
+              <span class="m-btn m-btn-primary">+ Viết chương mới</span>
+            </div>
+          </div>
+
+          <div class="m-body">
+            <div class="m-kpi-row">
+              <div class="m-kpi"><span class="m-kpi-label">Kho truyện hiện hành</span><span class="m-kpi-val">146</span><span class="m-kpi-sub">0 truyện trùng slug</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Thể loại hoạt động</span><span class="m-kpi-val">8</span><span class="m-kpi-sub">Đã gắn nhãn tiếng Thái</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Audio TTS hoàn thành</span><span class="m-kpi-val">96%</span><span class="m-kpi-sub">Kiểm định ở local sạch lỗi</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Người dùng hệ thống</span><span class="m-kpi-val">2</span><span class="m-kpi-sub">RBAC đang bảo vệ 100%</span></div>
+            </div>
+
+            <div class="m-panel">
+              <div class="m-panel-head">
+                <span class="m-panel-title">Danh mục Thể loại (CRUD gắn thẳng Trang chủ)</span>
+                <span class="m-btn m-btn-primary">+ Thêm thể loại mới</span>
+              </div>
+              <div class="m-table-wrap">
+                <table class="m-table">
+                  <thead>
+                    <tr>
+                      <th>Tên tiếng Thái (SEO)</th>
+                      <th>Slug URL</th>
+                      <th>Số truyện</th>
+                      <th>Trạng thái</th>
+                      <th>Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><span class="m-story-name">นิยายกำลังภายใน / ยุทธภพ (Tiên Hiệp)</span></td>
+                      <td>tien-hiep</td>
+                      <td>42 truyện</td>
+                      <td><span class="m-badge m-badge-ok">Hiển thị Trang chủ</span></td>
+                      <td><div class="m-row-actions"><span class="m-mini-btn">Sửa</span><span class="m-mini-btn">Gộp</span></div></td>
+                    </tr>
+                    <tr>
+                      <td><span class="m-story-name">นิยายรักโรแมนติก (Ngôn Tình)</span></td>
+                      <td>ngon-tinh</td>
+                      <td>54 truyện</td>
+                      <td><span class="m-badge m-badge-ok">Hiển thị Trang chủ</span></td>
+                      <td><div class="m-row-actions"><span class="m-mini-btn">Sửa</span><span class="m-mini-btn">Gộp</span></div></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DEMO 4: HIGH-DENSITY CONSOLE -->
+    <section class="demo-section" id="style-4" data-style-id="style-4">
+      <div class="demo-meta">
+        <div>
+          <h2>Mẫu 4 — High-Density Console (Linear / Vercel Dark)</h2>
+          <p>Mật độ dữ liệu tối đa, viền hairline 1px, số liệu tabular rõ nét và cực kỳ sắc bén cho ai hay điều hành pipeline Crawler, AI Dịch, Log Audio TTS và kiểm duyệt hàng loạt (có thể bật kèm chế độ Sáng/Tối).</p>
+        </div>
+        <div class="demo-tags">
+          <span class="demo-tag">Tối ưu điều hành Pipeline</span>
+          <span class="demo-tag">Mật độ cao, ít cuộn</span>
+          <span class="demo-tag">Phong cách Linear / Vercel</span>
+        </div>
+      </div>
+
+      <div class="mockup-frame theme-linear">
+        <aside class="m-sidebar">
+          <div class="m-brand">
+            <div class="m-brand-badge">N</div>
+            <div>
+              <div class="m-brand-title">NovellaThai Ops</div>
+              <div class="m-brand-sub">Admin Console</div>
+            </div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Vận hành</div>
+            <div class="m-nav-item active"><span>Overview</span><span class="m-nav-pill">Live</span></div>
+            <div class="m-nav-item"><span>Truyện &amp; Chương</span><span class="m-nav-pill">146</span></div>
+            <div class="m-nav-item"><span>Taxonomy &amp; Media</span></div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Automation</div>
+            <div class="m-nav-item"><span>Job Queue &amp; Crawler</span><span class="m-nav-pill">2</span></div>
+            <div class="m-nav-item"><span>Audio TTS Engine</span></div>
+            <div class="m-nav-item"><span>AI Translator</span></div>
+          </div>
+          <div class="m-nav-group">
+            <div class="m-nav-label">Bảo mật</div>
+            <div class="m-nav-item"><span>Users &amp; Sessions</span></div>
+            <div class="m-nav-item"><span>Audit Logs</span></div>
+            <div class="m-nav-item"><span>Cache &amp; Sitemap SEO</span></div>
+          </div>
+          <div class="m-side-footer">
+            <span>Go API :8080 · Postgres OK</span>
+          </div>
+        </aside>
+
+        <div class="m-main">
+          <div class="m-topbar">
+            <div class="m-crumb">Admin / <span>Pipeline Jobs &amp; Audio TTS Control</span></div>
+            <div class="m-top-actions">
+              <div class="m-search-fake"><span>Jump to route / story…</span><span>⌘K</span></div>
+              <span class="m-btn m-btn-primary">Chạy Sync &amp; Purge</span>
+            </div>
+          </div>
+
+          <div class="m-body">
+            <div class="m-kpi-row">
+              <div class="m-kpi"><span class="m-kpi-label">Worker Queue</span><span class="m-kpi-val">2 đang chạy</span><span class="m-kpi-sub">0 failed jobs trong 24h</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Edge-TTS Local</span><span class="m-kpi-val">18.4 ms/word</span><span class="m-kpi-sub">Voice: th-TH-Premwadee</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Upload Storage</span><span class="m-kpi-val">data/uploads</span><span class="m-kpi-sub">284 ảnh bìa · Local Disk</span></div>
+              <div class="m-kpi"><span class="m-kpi-label">Audit Events</span><span class="m-kpi-val">1,204</span><span class="m-kpi-sub">Ghi transaction đầy đủ</span></div>
+            </div>
+
+            <div class="m-panel">
+              <div class="m-panel-head">
+                <span class="m-panel-title">Bảng điều khiển Job Queue (Crawler · Dịch AI · Audio TTS)</span>
+                <div class="m-filters">
+                  <span class="m-filter-chip active">Tất cả</span>
+                  <span class="m-filter-chip">TTS Local</span>
+                  <span class="m-filter-chip">AI Dịch</span>
+                  <span class="m-filter-chip">Crawler</span>
+                </div>
+              </div>
+              <div class="m-table-wrap">
+                <table class="m-table">
+                  <thead>
+                    <tr>
+                      <th>Job ID</th>
+                      <th>Loại Job</th>
+                      <th>Đối tượng</th>
+                      <th>Tiến độ</th>
+                      <th>Trạng thái</th>
+                      <th>Điều khiển</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>#JOB-842</td>
+                      <td>Audio TTS (Local)</td>
+                      <td>ราชันยุทธ์บุกเบิกฯ · Ch. 121–150</td>
+                      <td>24 / 30 chương</td>
+                      <td><span class="m-badge m-badge-info">Running</span></td>
+                      <td><div class="m-row-actions"><span class="m-mini-btn">Nghe thử</span><span class="m-mini-btn">Tạm dừng</span></div></td>
+                    </tr>
+                    <tr>
+                      <td>#JOB-841</td>
+                      <td>AI Dịch TH</td>
+                      <td>Lưu Đày Thần Y · Ch. 401–420</td>
+                      <td>20 / 20 chương</td>
+                      <td><span class="m-badge m-badge-ok">Done · Ready Publish</span></td>
+                      <td><div class="m-row-actions"><span class="m-mini-btn">Soát diff</span><span class="m-mini-btn">Xuất bản</span></div></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      var banner = document.getElementById("full-banner");
+      if (banner && (location.pathname.indexOf("/docs/") === 0 || location.protocol === "file:")) {
+        banner.style.display = "none";
+      }
+
+      var tabs = document.querySelectorAll(".jump-tab");
+      var sections = document.querySelectorAll(".demo-section");
+      var btnAll = document.getElementById("btn-show-all");
+      var btnOne = document.getElementById("btn-focus-one");
+      var singleMode = false;
+      var activeFilter = "all";
+
+      function renderFilter() {
+        sections.forEach(function (sec) {
+          var id = sec.getAttribute("data-style-id");
+          if (!singleMode || activeFilter === "all" || id === activeFilter) {
+            sec.classList.remove("is-hidden");
+          } else {
+            sec.classList.add("is-hidden");
+          }
+        });
+        tabs.forEach(function (tab) {
+          var tf = tab.getAttribute("data-filter");
+          tab.classList.toggle("is-active", tf === activeFilter);
+        });
+      }
+
+      tabs.forEach(function (tab) {
+        tab.addEventListener("click", function (e) {
+          var tf = tab.getAttribute("data-filter");
+          if (singleMode && tf !== "all") {
+            e.preventDefault();
+          }
+          activeFilter = tf || "all";
+          renderFilter();
+        });
+      });
+
+      if (btnAll && btnOne) {
+        btnAll.addEventListener("click", function () {
+          singleMode = false;
+          activeFilter = "all";
+          btnAll.classList.add("is-active");
+          btnOne.classList.remove("is-active");
+          renderFilter();
+        });
+        btnOne.addEventListener("click", function () {
+          singleMode = true;
+          if (activeFilter === "all") activeFilter = "style-1";
+          btnOne.classList.add("is-active");
+          btnAll.classList.remove("is-active");
+          renderFilter();
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

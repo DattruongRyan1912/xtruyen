@@ -1,0 +1,30 @@
+# .cyberos/config.yaml - per-repo CyberOS overrides (TASK-CUO-207). Commented lines are
+# inert; uncomment one to override ONLY that key. Detected defaults are shown as comments
+# so this file documents what runs today. Live (uncommented) lines are in effect as
+# written - on consumer installs, task_template is scaffolded live (TASK-IMP-088).
+gates:
+  build: 'go -C apps/api build ./... && go -C apps/worker build ./... && pnpm run build:web'
+  lint: 'test -z "$(gofmt -l apps/api apps/worker)" && go -C apps/api vet ./... && go -C apps/worker vet ./... && pnpm run lint:web'
+  test: 'go -C apps/api test ./... && go -C apps/worker test ./... && pnpm run test:web && pnpm run check:openapi'
+  coverage: 'go -C apps/api test -cover ./... && go -C apps/worker test -cover ./... && pnpm run test:web'
+# gates:
+#   build: ""
+#   lint: ""
+#   test: "pnpm run test"         # autodetected: node
+#   coverage: ""
+# coverage_threshold: 90
+task_template: task@1
+# profile: full
+# Traceability (TASK-DOCS-019). Cutoff is written live on first install/upgrade below.
+# scaffold_ci defaults to false (opt-in) — P0 open question #3 answered as opt-in.
+# traceability:
+#   cutoff: <set automatically to HEAD at install>
+#   strict: false
+#   scaffold_ci: false
+
+# Traceability cutoff written by cyberos install (TASK-DOCS-019).
+# Commits at or before this sha are history; the gate applies after it.
+traceability:
+  cutoff: bae910020985bb8736f44f1bb5620ae0bbf61c8d
+  strict: false
+  scaffold_ci: false

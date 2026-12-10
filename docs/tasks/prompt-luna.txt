@@ -1,0 +1,76 @@
+Bạn là Luna (Codex Architect), phụ trách nghiên cứu và lập bản kế hoạch (Admin Feature Plan & Architecture Contract) toàn diện cho hệ thống Quản trị (Admin CMS & Dashboard) của nền tảng đọc truyện XTruyen (Go backend + Next.js web).
+
+### Bối cảnh hiện tại của XTruyen:
+1. Backend (Go):
+   - models: `apps/api/internal/domain/models.go`
+   - handlers: `apps/api/internal/httpapi/handler.go` (đã có handleAdmin sơ khai với create chapter, create audio, visibility, create story, comment status)
+   - repository: `apps/api/internal/repository/postgres_accounts.go`, `postgres.go`, `contracts.go`
+   - migrations: `apps/api/migrations/`
+2. Frontend (Next.js 15):
+   - Trang admin hiện tại: `apps/web/src/app/admin/page.tsx` (chỉ là landing shell sơ khai)
+3. Pipeline:
+   - Crawler và Dịch thuật AI (Gemini/OpenAI) qua batch script/worker
+   - Audio TTS (WAV generator/TTS service)
+
+### Yêu cầu nhiệm vụ:
+Hãy khảo sát codebase hiện tại và viết một bản kế hoạch kiến trúc chi tiết, đầy đủ và chuyên nghiệp, lưu vào file:
+`docs/tasks/ADMIN_FEATURE_PLAN.md`
+
+Bản kế hoạch cần bao gồm các phần sau:
+
+1. **Tổng quan & Mục tiêu hệ thống Admin**:
+   - Vai trò của Admin CMS trong hệ thống XTruyen (vận hành kho 50.000+ chương, dịch tự động, kiểm duyệt cộng đồng, theo dõi độc giả).
+   - Nguyên tắc thiết kế UX/UI (gọn gàng, tải nhanh, tối ưu thao tác hàng loạt, responsive desktop & mobile admin).
+
+2. **Chi tiết các phân hệ chức năng (Modules Breakdown)**:
+   - **Module 1: Dashboard & Thống kê tổng quan**:
+     * Tổng số truyện, chương, người dùng, bình luận mới trong ngày.
+     * Biểu đồ lượt đọc (views theo ngày/tuần), top truyện đọc nhiều.
+     * Trạng thái các dịch vụ nền (Redis cache, DB pool, Background worker, AI token usage).
+   - **Module 2: Quản lý Danh mục (Truyện, Tác giả, Thể loại, Tag)**:
+     * Danh sách truyện: bộ lọc đa năng (thể loại, trạng thái hoàn thành/đang ra, visibility: draft/public/hidden, tác giả, search tiêu đề/slug).
+     * Form Thêm / Sửa truyện: upload ảnh bìa (cover image), tên truyện, tên khác, tác giả, thể loại (multi-select), mô tả tóm tắt, cờ `featured`/`hot`/`recommended`.
+     * Quản lý Thể loại & Tác giả (CRUD thể loại, gán thể loại).
+     * Xóa mềm (soft delete) / Ẩn truyện / Khôi phục truyện.
+   - **Module 3: Quản lý Chương (Chapter Operations)**:
+     * Danh sách chương theo từng truyện: phân trang, lọc theo số chương, tìm kiếm theo tiêu đề.
+     * Soạn thảo chương: Markdown / Rich text editor, tính số từ tự động, auto-slugify.
+     * Thao tác hàng loạt (Bulk Actions): Publish/Unpublish nhiều chương, xóa hàng loạt, đổi số thứ tự chương.
+     * Hẹn giờ xuất bản chương (Scheduled publishing).
+   - **Module 4: Quản lý Dịch thuật AI & Crawler (Ingestion & AI Pipeline)**:
+     * Giám sát tiến độ dịch thuật (Batch translation status: pending, translating, completed, failed).
+     * Trigger batch crawl từ nguồn bên ngoài hoặc import file txt/epub/json.
+     * Quản lý API Key & Quota dịch thuật (Gemini 2.5 Flash, token tracking, retry các chương dịch lỗi).
+     * Công cụ đối chiếu song ngữ (Side-by-side bilingual editor): so sánh bản gốc (Raw) vs bản dịch (Vietnamese) để hiệu đính.
+   - **Module 5: Quản lý Audio TTS (Audiobook Generator)**:
+     * Hàng đợi sinh audio (TTS Queue): hiển thị trạng thái sinh WAV/MP3 cho từng chương.
+     * Lựa chọn giọng đọc & nhà cung cấp (FPT AI, Edge TTS, Google Cloud TTS).
+     * Trình nghe thử audio trực tiếp (In-browser Audio Player), upload audio ghi âm thủ công thay thế TTS.
+     * Nút "Tạo lại audio" (Re-generate audio) cho chương bị lỗi.
+   - **Module 6: Quản lý Người dùng & Phân quyền (User & RBAC)**:
+     * Danh sách người dùng: email, role, status (active/banned), ngày tạo, ngày hoạt động gần nhất.
+     * Ma trận phân quyền (RBAC): Super Admin, Administrator, Moderator (kiểm duyệt viên), Editor (biên tập viên/dịch giả), Reader (độc giả).
+     * Thao tác tài khoản: Đổi role, Khóa/Mở khóa tài khoản (Ban/Unban kèm lý do), Reset mật khẩu, Revoke session.
+   - **Module 7: Kiểm duyệt & Tương tác (Community Moderation & Feedback)**:
+     * Duyệt bình luận: Tab pending / approved / rejected / spam. Bộ lọc từ nhạy cảm tự động (bad words auto-flag).
+     * Quản lý Phản hồi độc giả (Feedback & Reports): Báo lỗi chương (chương sai nội dung, lỗi chính tả, lỗi âm thanh, die link). Trạng thái xử lý: Mới, Đang xử lý, Đã sửa, Đã đóng.
+   - **Module 8: Cài đặt hệ thống & Nhật ký hoạt động (Operations & Audit Logs)**:
+     * Nhật ký kiểm toán (Audit Logs): Ghi nhận toàn bộ thao tác thêm/sửa/xóa của admin/editor (Actor, Action, Target, IP, Timestamp, Changes diff).
+     * Quản lý Cache: Nút purge cache Redis theo slug truyện hoặc flush toàn bộ catalog cache.
+     * SEO & Sitemap: Nút trigger tạo lại `sitemap.xml`, kiểm tra robots.txt.
+
+3. **Thiết kế Kỹ thuật (Technical Design & Contracts)**:
+   - Danh sách REST API endpoints cần bổ sung trong Go `apps/api` (Method, Path, Role yêu cầu, Payload, Response).
+   - Thiết kế Database Migrations (các bảng mới hoặc trường mới cần thêm vào PostgreSQL).
+   - Kiến trúc Frontend Admin trong `apps/web/src/app/admin/`:
+     * Cấu trúc thư mục routes (`/admin/stories`, `/admin/stories/[id]/chapters`, `/admin/users`, `/admin/comments`, `/admin/pipeline`, `/admin/logs`, v.v.).
+     * Các component dùng chung (AdminSidebar, AdminHeader, DataTable, ConfirmModal, RichEditor).
+
+4. **Kế hoạch triển khai phân kỳ (Phased Implementation Roadmap)**:
+   - Phase 1: Hoàn thiện CRUD Truyện, Chương, Quản lý Thể loại & Duyệt bình luận (Core Editorial).
+   - Phase 2: Hệ thống phân quyền RBAC, Quản lý User, Xử lý Báo lỗi/Feedback (User & Moderation).
+   - Phase 3: Hub Dịch thuật AI, Giám sát Batch Crawler, Audio TTS Queue (Automation Pipeline).
+   - Phase 4: Analytics Dashboard, Audit Logs, Quản lý Cache Redis & SEO Tools (Operations & Monitoring).
+
+Hãy viết thật chi tiết, có schema SQL cụ thể, bảng route API rõ ràng, và lưu file vào `docs/tasks/ADMIN_FEATURE_PLAN.md`.
+Sau khi tạo xong file, in ra bản tóm tắt ngắn gọn.
