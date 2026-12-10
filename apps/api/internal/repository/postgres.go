@@ -56,7 +56,7 @@ func (p *Postgres) AllStories(ctx context.Context) ([]domain.Story, error) {
 		       s.rating_average::float8, s.view_count
 		FROM stories s
 		LEFT JOIN authors a ON a.id = s.author_id
-		WHERE s.visibility = 'public'
+		WHERE s.visibility = 'public' AND s.deleted_at IS NULL
 		ORDER BY s.updated_at DESC, s.id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list stories: %w", err)
@@ -120,7 +120,7 @@ func (p *Postgres) GetStory(ctx context.Context, slug string) (domain.Story, boo
 		       s.rating_average::float8, s.view_count
 		FROM stories s
 		LEFT JOIN authors a ON a.id = s.author_id
-		WHERE s.slug = $1 AND s.visibility = 'public'`, slug).Scan(
+		WHERE s.slug = $1 AND s.visibility = 'public' AND s.deleted_at IS NULL`, slug).Scan(
 		&id, &story.Slug, &story.Title, &story.AlternativeTitle, &story.Description,
 		&story.CoverURL, &authorID, &story.Author.Name, &story.Author.Slug, &story.Status,
 		&story.HasAudio, &story.PublishedAt, &story.UpdatedAt, &story.Rating, &views,
@@ -214,7 +214,7 @@ func (p *Postgres) ChapterBody(ctx context.Context, storySlug, chapterSlug strin
 		SELECT c.content_body
 		FROM chapters c
 		JOIN stories s ON s.id = c.story_id
-		WHERE s.slug = $1 AND c.slug = $2 AND s.visibility = 'public' AND c.visibility = 'public'`, storySlug, chapterSlug).Scan(&body)
+		WHERE s.slug = $1 AND c.slug = $2 AND s.visibility = 'public' AND s.deleted_at IS NULL AND c.visibility = 'public' AND c.deleted_at IS NULL`, storySlug, chapterSlug).Scan(&body)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("chapter not found")
 	}
@@ -228,7 +228,7 @@ func (p *Postgres) loadChapterStats(ctx context.Context, ids []int64, byID map[i
 	rows, err := p.pool.Query(ctx, `
 		SELECT story_id, COUNT(*)::int
 		FROM chapters
-		WHERE story_id = ANY($1) AND visibility = 'public'
+		WHERE story_id = ANY($1) AND visibility = 'public' AND deleted_at IS NULL
 		GROUP BY story_id`, ids)
 	if err != nil {
 		return fmt.Errorf("count chapters: %w", err)
@@ -253,7 +253,7 @@ func (p *Postgres) loadChapterStats(ctx context.Context, ids []int64, byID map[i
 		SELECT DISTINCT ON (c.story_id) c.id, c.story_id, c.number::float8, c.slug, c.title,
 		       c.word_count, COALESCE(c.published_at, c.updated_at)
 		FROM chapters c
-		WHERE c.story_id = ANY($1) AND c.visibility = 'public'
+		WHERE c.story_id = ANY($1) AND c.visibility = 'public' AND c.deleted_at IS NULL
 		ORDER BY c.story_id, c.number DESC`, ids)
 	if err != nil {
 		return fmt.Errorf("load latest chapters: %w", err)
@@ -281,14 +281,14 @@ func (p *Postgres) loadChapters(ctx context.Context, ids []int64, byID map[int64
 		SELECT c.id, c.story_id, c.number::float8, c.slug, c.title, ''::text,
 		       c.word_count, COALESCE(c.published_at, c.updated_at)
 		FROM chapters c
-		WHERE c.story_id = ANY($1) AND c.visibility = 'public'
+		WHERE c.story_id = ANY($1) AND c.visibility = 'public' AND c.deleted_at IS NULL
 		ORDER BY c.story_id, c.number`
 	if includeContent {
 		query = `
 		SELECT c.id, c.story_id, c.number::float8, c.slug, c.title, c.content_body,
 		       c.word_count, COALESCE(c.published_at, c.updated_at)
 		FROM chapters c
-		WHERE c.story_id = ANY($1) AND c.visibility = 'public'
+		WHERE c.story_id = ANY($1) AND c.visibility = 'public' AND c.deleted_at IS NULL
 		ORDER BY c.story_id, c.number`
 	}
 	rows, err := p.pool.Query(ctx, query, ids)
