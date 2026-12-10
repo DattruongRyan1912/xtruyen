@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useSyncExternalStore } from "react";
+import React, { useEffect, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "@/components/icons";
 
@@ -54,6 +54,14 @@ function getServerThemeSnapshot() {
 export function ThemeToggle() {
   const dark = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
 
+  useEffect(() => {
+    if (!document.documentElement.getAttribute("data-theme")) {
+      const theme = getThemeSnapshot() ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", theme);
+      document.documentElement.style.colorScheme = theme;
+    }
+  }, []);
+
   const applyTheme = (nextDark: boolean) => {
     const theme = nextDark ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", theme);
@@ -63,7 +71,7 @@ export function ThemeToggle() {
   };
 
   const toggle = (event: React.MouseEvent<HTMLButtonElement>) => {
-    const currentIsDark = document.documentElement.getAttribute("data-theme") === "dark";
+    const currentIsDark = getThemeSnapshot();
     const nextDark = !currentIsDark;
     const rect = event.currentTarget.getBoundingClientRect();
     const hasPointerCoords = event.clientX > 0 || event.clientY > 0;
