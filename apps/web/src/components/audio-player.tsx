@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { AudioWave } from "@/components/animated/audio-wave";
 import { audioUrl, ttsVoices } from "@/lib/api";
+import { formatThaiNumber, TH_COPY } from "@/lib/copy.th";
 import { publicTitle } from "@/lib/presentation";
 import type { AudioTrack } from "@/lib/types";
 
@@ -81,43 +82,50 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
   const stateLabel =
     state === "loading"
       ? retry > 0
-        ? "Đang tạo giọng đọc lần đầu (1–2 phút). Giữ trang, file sẽ phát khi xong."
-        : "Đang tải file giọng đọc…"
+        ? "กำลังสร้างไฟล์เสียงครั้งแรก (1–2 นาที) กรุณาเปิดหน้านี้ค้างไว้ เสียงจะเล่นอัตโนมัติเมื่อเสร็จ"
+        : "กำลังโหลดไฟล์เสียงบรรยาย…"
       : state === "playing"
-        ? "Đang phát"
+        ? "กำลังเล่น"
         : state === "paused"
-          ? "Đã tạm dừng"
+          ? "หยุดชั่วคราว"
           : state === "ended"
-            ? "Đã nghe xong chương"
+            ? "เล่นจบตอนนี้แล้ว"
             : state === "error"
-              ? "Không phát được audio. Thử lại hoặc chọn giọng khác."
-              : `Sẵn sàng nghe · ${voiceLabel}`;
+              ? "ไม่สามารถเล่นเสียงได้ กรุณาลองใหม่หรือเปลี่ยนเสียงบรรยาย"
+              : `พร้อมฟัง · ${voiceLabel}`;
 
   return (
-    <section className="audio-player" aria-labelledby="audio-heading" data-audio-mode="media" data-chapter-slug={chapterSlug}>
+    <section
+      className="audio-player"
+      aria-labelledby="audio-heading"
+      data-audio-mode="media"
+      data-chapter-slug={chapterSlug}
+    >
       <div className="audio-player-top">
         <div className="section-heading">
           <div>
-            <p className="eyebrow">Nghe truyện</p>
-            <h2 id="audio-heading">Audio đọc theo nội dung chương</h2>
-            <p className="audio-description">Giọng neural được render một lần rồi lưu file. Nghe lại không gọi TTS.</p>
+            <p className="eyebrow">{TH_COPY.audio.playerEyebrow}</p>
+            <h2 id="audio-heading">{TH_COPY.audio.playerTitle}</h2>
+            <p className="audio-description">{TH_COPY.audio.playerDesc}</p>
           </div>
-          <span className="muted">{tracks.length} chương</span>
+          <span className="muted">
+            {formatThaiNumber(tracks.length)} {TH_COPY.story.chaptersUnit}
+          </span>
         </div>
       </div>
       <div className="audio-toolbar">
         <label className="audio-select">
-          Chọn chương
+          {TH_COPY.audio.selectChapter}
           <select value={selected.id} onChange={(event) => setSelectedId(event.target.value)}>
             {tracks.map((track) => (
               <option value={track.id} key={track.id}>
-                {track.sequence}. {publicTitle(track.title, `Chương ${track.sequence}`)}
+                {track.sequence}. {publicTitle(track.title, `${TH_COPY.chapter.chapterPrefix} ${track.sequence}`)}
               </option>
             ))}
           </select>
         </label>
         <label className="audio-select">
-          Giọng đọc
+          {TH_COPY.audio.selectVoice}
           <select value={voice} onChange={(event) => setVoice(event.target.value)}>
             {ttsVoices.map((item) => (
               <option value={item.id} key={item.id}>
@@ -172,16 +180,34 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
           window.setTimeout(() => setRetry((value) => value + 1), 8000);
         }}
       >
-        Trình duyệt không hỗ trợ audio.
+        {TH_COPY.audio.unsupported}
       </audio>
       <div className="audio-controls">
-        <button className="audio-main-button" type="button" onClick={togglePlayback} disabled={!canPlay} aria-label={state === "playing" ? "Tạm dừng" : "Phát"}>
+        <button
+          className="audio-main-button"
+          type="button"
+          onClick={togglePlayback}
+          disabled={!canPlay}
+          aria-label={state === "playing" ? "หยุดชั่วคราว" : "เล่นเสียง"}
+        >
           <Icon name={state === "playing" ? "pause" : "play"} size={19} />
         </button>
-        <button className="audio-control-button" type="button" onClick={() => skip(-15)} disabled={!canPlay} aria-label="Lùi 15 giây">
+        <button
+          className="audio-control-button"
+          type="button"
+          onClick={() => skip(-15)}
+          disabled={!canPlay}
+          aria-label="ย้อนหลัง 15 วินาที"
+        >
           <Icon name="skip-back" size={18} />
         </button>
-        <button className="audio-control-button" type="button" onClick={() => skip(15)} disabled={!canPlay} aria-label="Tua 15 giây">
+        <button
+          className="audio-control-button"
+          type="button"
+          onClick={() => skip(15)}
+          disabled={!canPlay}
+          aria-label="กรอไปข้างหน้า 15 วินาที"
+        >
           <Icon name="skip-forward" size={18} />
         </button>
         <input
@@ -197,18 +223,30 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
             setCurrentTime(value);
             if (audioRef.current) audioRef.current.currentTime = value;
           }}
-          aria-label="Tiến độ audio"
+          aria-label="ความคืบหน้าเสียง"
         />
         <span className="audio-time">
           {formatTime(currentTime)} / {formatTime(displayDuration)}
         </span>
         <label className="audio-volume">
           <Icon name="volume" size={17} />
-          <span className="sr-only">Âm lượng</span>
-          <input type="range" min="0" max="1" step="0.05" value={volume} onChange={(event) => setVolume(Number(event.target.value))} aria-label="Âm lượng" />
+          <span className="sr-only">ระดับเสียง</span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            value={volume}
+            onChange={(event) => setVolume(Number(event.target.value))}
+            aria-label="ระดับเสียง"
+          />
         </label>
       </div>
-      <p className={`audio-status audio-status-${state}`} role="status" style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem" }}>
+      <p
+        className={`audio-status audio-status-${state}`}
+        role="status"
+        style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem" }}
+      >
         <AudioWave isPlaying={state === "playing"} size="sm" />
         <span>{stateLabel}</span>
       </p>

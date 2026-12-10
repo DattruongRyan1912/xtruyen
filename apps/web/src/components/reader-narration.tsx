@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { AudioWave } from "@/components/animated/audio-wave";
 import { audioUrl, getAudioCaptions, ttsVoices } from "@/lib/api";
+import { formatThaiNumber, TH_COPY } from "@/lib/copy.th";
 import type { AudioCaptionCue } from "@/lib/types";
 
 type PlayerState = "idle" | "loading" | "ready" | "playing" | "paused" | "ended" | "error";
@@ -41,7 +42,7 @@ function comparable(value: string) {
   return value
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
-    .toLocaleLowerCase("vi")
+    .toLocaleLowerCase("th")
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
@@ -84,7 +85,7 @@ export function ReaderNarration({
   const fallbackSegments = useMemo(() => splitSentences(content), [content]);
   const renderedSegments = useMemo(
     () => captions ?? fallbackSegments.map((text) => ({ startSeconds: -1, endSeconds: -1, text })),
-    [captions, fallbackSegments],
+    [captions, fallbackSegments]
   );
   const captionDuration = captions?.at(-1)?.endSeconds ?? 0;
   const displayDuration = duration || captionDuration;
@@ -129,7 +130,7 @@ export function ReaderNarration({
     const pending = getAudioCaptions(storySlug, chapterSlug, voice)
       .then((payload) => {
         const contentCues = withoutTitleCue(payload.cues, narrationTitle, chapterTitle);
-        if (contentCues.length === 0) throw new Error("Không nhận được mốc thời gian cho nội dung chương.");
+        if (contentCues.length === 0) throw new Error("ไม่พบข้อมูลช่วงเวลาสำหรับเนื้อหาตอนนี้");
         if (requestKeyRef.current === key) {
           setCaptions(contentCues);
           setDuration((value) => value || payload.durationSeconds);
@@ -150,15 +151,13 @@ export function ReaderNarration({
     playbackRequestedRef.current = true;
     setMessage("");
     setState("loading");
-    // Start within the click gesture, then retry after timing is ready because
-    // a first-time neural render can make some browsers pause the first call.
     void audio.play().catch(() => undefined);
     try {
       await loadCaptions();
       if (playbackRequestedRef.current && audio.paused) await audio.play();
     } catch {
       audio.pause();
-      setMessage("Chưa thể chuẩn bị giọng đọc đồng bộ. Hãy thử lại sau ít giây.");
+      setMessage("ยังไม่สามารถเตรียมเสียงบรรยายแบบซิงก์ได้ กรุณาลองใหม่ในอีกสักครู่");
       setState("error");
     }
   }
@@ -198,24 +197,26 @@ export function ReaderNarration({
     message ||
     (state === "loading"
       ? retry > 0
-        ? "Đang tạo giọng đọc lần đầu (1–2 phút). Giữ trang, file sẽ phát khi xong."
-        : "Đang chuẩn bị giọng đọc và mốc đồng bộ…"
+        ? "กำลังสร้างไฟล์เสียงครั้งแรก (1–2 นาที) กรุณาเปิดหน้านี้ไว้ เสียงจะเล่นเมื่อเสร็จ"
+        : "กำลังเตรียมเสียงบรรยายและจุดซิงก์ข้อความ…"
       : state === "playing"
         ? activeIndex < 0
-          ? "Đang đọc tiêu đề chương…"
-          : `Đang đọc câu ${activeIndex + 1} / ${captions?.length ?? fallbackSegments.length}`
+          ? "กำลังอ่านชื่อตอน…"
+          : `กำลังอ่านประโยคที่ ${formatThaiNumber(activeIndex + 1)} / ${formatThaiNumber(captions?.length ?? fallbackSegments.length)}`
         : state === "paused"
-          ? "Đã tạm dừng"
+          ? "หยุดชั่วคราว"
           : state === "ended"
-            ? "Đã đọc xong chương"
+            ? "อ่านจบตอนนี้แล้ว"
             : captions
-              ? "Đã sẵn sàng đồng bộ nội dung"
-              : "Nhấn phát để nghe và theo dõi từng câu");
+              ? "พร้อมซิงก์เสียงตามเนื้อหาแล้ว"
+              : "กดเล่นเพื่อฟังและติดตามข้อความทีละประโยค");
 
   return (
     <>
       <article
-        className={enabled ? "reader-content reader-content-with-player reader-content-synced" : "reader-content reader-content-synced"}
+        className={
+          enabled ? "reader-content reader-content-with-player reader-content-synced" : "reader-content reader-content-synced"
+        }
         style={{ fontSize: `${fontSize}px`, lineHeight }}
         data-sync-ready={captions ? "true" : "false"}
       >
@@ -235,12 +236,16 @@ export function ReaderNarration({
               tabIndex={timed ? 0 : undefined}
               aria-current={active ? "true" : undefined}
               onClick={timed ? () => seekTo(segment.startSeconds + 0.01, true) : undefined}
-              onKeyDown={timed ? (event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  seekTo(segment.startSeconds + 0.01, true);
-                }
-              } : undefined}
+              onKeyDown={
+                timed
+                  ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        seekTo(segment.startSeconds + 0.01, true);
+                      }
+                    }
+                  : undefined
+              }
             >
               {segment.text}
             </span>
@@ -249,7 +254,11 @@ export function ReaderNarration({
       </article>
 
       {enabled ? (
-        <aside className="reader-tts-dock" aria-label="Trình đọc giọng nói theo nội dung" data-player-state={state}>
+        <aside
+          className="reader-tts-dock"
+          aria-label="เครื่องเล่นเสียงบรรยายตามเนื้อหา"
+          data-player-state={state}
+        >
           <audio
             className="audio-element"
             ref={audioRef}
@@ -274,24 +283,34 @@ export function ReaderNarration({
             onError={() => {
               if (!playbackRequestedRef.current) return;
               if (retry >= 12) {
-                setMessage("Không tải được file giọng đọc. Hãy thử lại hoặc đổi giọng.");
+                setMessage("ไม่สามารถโหลดไฟล์เสียงได้ กรุณาลองใหม่หรือเปลี่ยนเสียงบรรยาย");
                 setState("error");
                 return;
               }
-              setMessage("Đang tạo giọng đọc lần đầu (1–2 phút). Giữ trang, file sẽ phát khi xong.");
+              setMessage("กำลังสร้างไฟล์เสียงครั้งแรก (1–2 นาที) กรุณาเปิดหน้านี้ไว้ เสียงจะเล่นเมื่อเสร็จ");
               setState("loading");
               window.setTimeout(() => setRetry((value) => value + 1), 8000);
             }}
           />
           <div className="reader-tts-summary">
             <div className="reader-tts-title">
-              <span>Chương {chapterNumber}</span>
+              <span>
+                {TH_COPY.chapter.chapterPrefix} {chapterNumber}
+              </span>
               <strong>{chapterTitle}</strong>
             </div>
             <label className="reader-tts-voice">
-              <span className="sr-only">Chọn giọng đọc</span>
-              <select value={voice} onChange={(event) => setVoice(event.target.value)} aria-label="Chọn giọng đọc">
-                {ttsVoices.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+              <span className="sr-only">เลือกเสียงบรรยาย</span>
+              <select
+                value={voice}
+                onChange={(event) => setVoice(event.target.value)}
+                aria-label="เลือกเสียงบรรยาย"
+              >
+                {ttsVoices.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
@@ -303,16 +322,37 @@ export function ReaderNarration({
             step="0.05"
             value={Math.min(currentTime, displayDuration || 1)}
             onChange={(event) => seekTo(Number(event.target.value))}
-            aria-label="Tiến độ đọc chương"
+            aria-label="ความคืบหน้าการอ่านเสียง"
           />
           <div className="reader-tts-controls">
-            <span className="reader-tts-time">{formatTime(currentTime)} / {formatTime(displayDuration)}</span>
+            <span className="reader-tts-time">
+              {formatTime(currentTime)} / {formatTime(displayDuration)}
+            </span>
             <div className="reader-tts-buttons">
-              <button type="button" onClick={() => jumpCue(-1)} disabled={!captions?.length} aria-label="Câu trước"><Icon name="skip-back" size={18} /></button>
-              <button className="reader-tts-play" type="button" onClick={togglePlayback} aria-label={state === "playing" ? "Tạm dừng" : "Phát giọng đọc"}>
+              <button
+                type="button"
+                onClick={() => jumpCue(-1)}
+                disabled={!captions?.length}
+                aria-label="ประโยคก่อนหน้า"
+              >
+                <Icon name="skip-back" size={18} />
+              </button>
+              <button
+                className="reader-tts-play"
+                type="button"
+                onClick={togglePlayback}
+                aria-label={state === "playing" ? "หยุดชั่วคราว" : "เล่นเสียงบรรยาย"}
+              >
                 <Icon name={state === "playing" ? "pause" : "play"} size={20} />
               </button>
-              <button type="button" onClick={() => jumpCue(1)} disabled={!captions?.length} aria-label="Câu tiếp theo"><Icon name="skip-forward" size={18} /></button>
+              <button
+                type="button"
+                onClick={() => jumpCue(1)}
+                disabled={!captions?.length}
+                aria-label="ประโยคถัดไป"
+              >
+                <Icon name="skip-forward" size={18} />
+              </button>
             </div>
             <button
               className={followAlong ? "reader-follow-button reader-follow-button-active" : "reader-follow-button"}
@@ -320,10 +360,14 @@ export function ReaderNarration({
               onClick={() => setFollowAlong((value) => !value)}
               aria-pressed={followAlong}
             >
-              <Icon name="book-open" size={15} /> Tự cuộn
+              <Icon name="book-open" size={15} /> เลื่อนตามอัตโนมัติ
             </button>
           </div>
-          <p className={state === "error" ? "reader-tts-status reader-tts-status-error" : "reader-tts-status"} aria-live="polite" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "0.55rem" }}>
+          <p
+            className={state === "error" ? "reader-tts-status reader-tts-status-error" : "reader-tts-status"}
+            aria-live="polite"
+            style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "0.55rem" }}
+          >
             <AudioWave isPlaying={state === "playing"} size="sm" />
             <span>{statusLabel}</span>
           </p>

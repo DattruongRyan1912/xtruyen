@@ -148,14 +148,21 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function navigateAndWait(cdp, url) {
   cdp.events.length = 0;
-  await cdp.send("Page.navigate", { url });
-  // Wait for load event or readyState complete
-  for (let i = 0; i < 60; i++) {
-    const ready = await cdp.evaluate("document.readyState");
-    if (ready === "complete") break;
-    await wait(150);
+  const nav = await cdp.send("Page.navigate", { url });
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const loaded = cdp.events.some(
+      (e) =>
+        e.method === "Page.loadEventFired" ||
+        (e.method === "Page.frameStoppedLoading" && (!nav?.frameId || e.params?.frameId === nav.frameId))
+    );
+    if (loaded) {
+      const ready = await cdp.evaluate("document.readyState").catch(() => "loading");
+      if (ready === "complete") break;
+    }
+    await wait(100);
   }
-  await wait(450);
+  await wait(350);
 }
 
 function getPageErrors(cdp) {
@@ -594,7 +601,7 @@ async function runTests() {
     }
     console.log("PASS TC-11 (Animated Covers & Silk Bookmark)");
 
-    // TC-12: Circular Theme Reveal + Fallback without startViewTransition
+    // TC-12: Circular Theme Reveal, Hydration Consistency & Fallback without startViewTransition
     const toggleBox = await cdp.evaluate(`(() => {
       const r = document.querySelector('.theme-toggle')?.getBoundingClientRect();
       return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
@@ -647,7 +654,39 @@ async function runTests() {
     await cdp.evaluate(`(() => {
       if ('__savedStartVT' in window) document.startViewTransition = window.__savedStartVT;
     })()`);
-    console.log("PASS TC-12 (Circular Theme Reveal & Fallback)");
+
+    // Dark-mode reload hydration regression check: 0 hydration errors, aria-pressed === 'true', immediate flip
+    await cdp.evaluate(`window.localStorage.setItem('xtruyen-theme', 'dark')`);
+    await navigateAndWait(cdp, `${BASE_URL}/`);
+    const darkHydrationCheck = await cdp.evaluate(`(async () => {
+      const btn = document.querySelector('.theme-toggle');
+      const themeBefore = document.documentElement.getAttribute('data-theme');
+      const pressedBefore = btn?.getAttribute('aria-pressed');
+      btn?.click();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return {
+        themeBefore,
+        pressedBefore,
+        themeAfterClick: document.documentElement.getAttribute('data-theme'),
+        pressedAfterClick: btn?.getAttribute('aria-pressed'),
+      };
+    })()`);
+    assert.equal(darkHydrationCheck.themeBefore, "dark", "Dark theme must apply before hydration");
+    assert.equal(
+      darkHydrationCheck.pressedBefore,
+      "true",
+      `TC-12 hydration regression: aria-pressed must sync to 'true' in dark mode (${JSON.stringify(darkHydrationCheck)})`
+    );
+    assert.equal(
+      darkHydrationCheck.themeAfterClick,
+      "light",
+      `TC-12 hydration regression: first click from dark mode must flip to light (${JSON.stringify(darkHydrationCheck)})`
+    );
+    assert.equal(darkHydrationCheck.pressedAfterClick, "false");
+    assert.deepEqual(getPageErrors(cdp), [], "TC-12 hydration regression: 0 console/hydration errors on dark reload");
+    await cdp.evaluate(`window.localStorage.removeItem('xtruyen-theme')`);
+    await wait(550);
+    console.log("PASS TC-12 (Circular Theme Reveal, Dark Hydration & Fallback)");
 
     // TC-13: Audio "Sonic Ribbon" Interactive Waveform — Zero Fake MP3
     const audioInitial = await cdp.evaluate(`(() => {
@@ -1006,14 +1045,19 @@ async function runTests() {
     assert.equal(truyenBackdrop.exists, true, "Non-home public route must render .ambient-backdrop");
     assert.equal(truyenBackdrop.tone, "crimson", "Non-home route must reset data-backdrop-tone to crimson");
 
-    // /admin exclusion
-    await navigateAndWait(cdp, `${BASE_URL}/admin`);
-    const adminBackdrop = await cdp.evaluate(`({
+    // /admin removal (404) & /demo backdrop check
+    const adminHttp = await fetch(`${BASE_URL}/admin`);
+    assert.equal(adminHttp.status, 404, "/admin must return 404 in apps/web");
+
+    await navigateAndWait(cdp, `${BASE_URL}/demo`);
+    const demoBackdrop = await cdp.evaluate(`({
       hasBackdrop: Boolean(document.querySelector('.ambient-backdrop')),
+      tone: document.documentElement.getAttribute('data-backdrop-tone'),
       hasHeader: Boolean(document.querySelector('.site-header')),
     })`);
-    assert.equal(adminBackdrop.hasBackdrop, false, "/admin must not render .ambient-backdrop");
-    assert.equal(adminBackdrop.hasHeader, false, "/admin must not render .site-header");
+    assert.equal(demoBackdrop.hasBackdrop, true, "/demo must render .ambient-backdrop");
+    assert.equal(demoBackdrop.tone, "crimson", "/demo must use crimson backdrop tone");
+    assert.equal(demoBackdrop.hasHeader, true, "/demo must render .site-header");
     assert.deepEqual(getPageErrors(cdp), [], "Zero runtime errors across Option C CDP tests");
     console.log(`PASS TC-16 (Option C Backdrop, dLayout=${dLayout}, contrast=${wcag1.theme}:${wcag1.textContrast}/${wcag1.mutedContrast}, ${wcag2.theme}:${wcag2.textContrast}/${wcag2.mutedContrast})`);
 

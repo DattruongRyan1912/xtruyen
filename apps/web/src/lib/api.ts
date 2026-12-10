@@ -1,5 +1,19 @@
 import { fallbackChapter, fallbackHome, fallbackPage, fallbackStory } from "@/lib/fixtures";
-import type { AudioCaptionPayload, BookmarkItem, ChapterDetail, ChapterSummary, Comment, Engagement, HomePayload, Notification, Preferences, Progress, StoryDetail, StoryPage, StorySummary, Taxonomy, User } from "@/lib/types";
+import type {
+  AudioCaptionPayload,
+  BookmarkItem,
+  ChapterDetail,
+  Comment,
+  Engagement,
+  HomePayload,
+  Notification,
+  Preferences,
+  Progress,
+  StoryDetail,
+  StoryPage,
+  Taxonomy,
+  User,
+} from "@/lib/types";
 
 class ApiError extends Error {
   constructor(
@@ -21,11 +35,20 @@ function mediaPath(path: string) {
   return path.startsWith("/") ? path : `/${path}`;
 }
 
+function localizeApiError(status: number, rawMessage?: string): string {
+  if (rawMessage && /[\u0E00-\u0E7F]/.test(rawMessage)) return rawMessage;
+  if (status === 401) return "กรุณาเข้าสู่ระบบใหม่อีกครั้ง";
+  if (status === 403) return "คุณไม่มีสิทธิ์ดำเนินการนี้";
+  if (status === 404) return "ไม่พบข้อมูลที่ต้องการ";
+  if (status === 429) return "ส่งคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง";
+  return "ไม่สามารถเชื่อมต่อบริการได้ในขณะนี้";
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiBase()}${path}`, { ...init, cache: "no-store", credentials: "include" });
   const payload = (await response.json()) as { data?: T; error?: { message?: string } };
   if (!response.ok || payload.data === undefined) {
-    throw new ApiError(payload.error?.message ?? "API request failed", response.status);
+    throw new ApiError(localizeApiError(response.status, payload.error?.message), response.status);
   }
   return payload.data;
 }
@@ -45,10 +68,6 @@ export async function getHome(): Promise<HomePayload> {
     const home = await request<HomePayload>("/v1/home");
     if (home.latestUpdates.length >= HOME_LATEST_LIMIT) return home;
 
-    // Keep the UI compatible with an older deployed API whose home payload
-    // still caps latestUpdates at four items. The paginated story endpoint
-    // already supports the product limit and acts as a safe compatibility
-    // bridge until the API deployment is upgraded.
     try {
       const latest = await request<StoryPage>("/v1/stories?page=1&pageSize=10&sort=latest");
       return { ...home, latestUpdates: latest.items.slice(0, HOME_LATEST_LIMIT) };
@@ -57,7 +76,7 @@ export async function getHome(): Promise<HomePayload> {
     }
   } catch {
     if (allowFixtureFallback()) return fallbackHome;
-    throw new Error("Home data is unavailable");
+    throw new Error("ไม่สามารถโหลดข้อมูลหน้าแรกได้");
   }
 }
 
@@ -66,7 +85,7 @@ export async function getStories(query = ""): Promise<StoryPage> {
     return await request<StoryPage>(`/v1/stories${query}`);
   } catch {
     if (allowFixtureFallback()) return fallbackPage;
-    throw new Error("Story list is unavailable");
+    throw new Error("ไม่สามารถโหลดรายการนิยายได้");
   }
 }
 
@@ -76,9 +95,16 @@ export async function searchStories(query: string): Promise<StoryPage> {
   } catch {
     if (allowFixtureFallback()) {
       const normalized = query.toLowerCase();
-      return normalized.includes("mộng") || normalized.includes("mong") ? fallbackPage : { ...fallbackPage, items: [], pagination: { ...fallbackPage.pagination, total: 0, totalPages: 0 } };
+      const matched =
+        normalized.includes("เส้นทาง") ||
+        normalized.includes("แดนฝัน") ||
+        normalized.includes("mong") ||
+        normalized.includes("duong");
+      return matched
+        ? fallbackPage
+        : { ...fallbackPage, items: [], pagination: { ...fallbackPage.pagination, total: 0, totalPages: 0 } };
     }
-    throw new Error("Search is unavailable");
+    throw new Error("ไม่สามารถค้นหานิยายได้ในขณะนี้");
   }
 }
 
@@ -87,7 +113,7 @@ export async function getGenres(): Promise<Taxonomy[]> {
     return await request<Taxonomy[]>("/v1/genres");
   } catch {
     if (allowFixtureFallback()) return fallbackHome.genres;
-    throw new Error("Genres are unavailable");
+    throw new Error("ไม่สามารถโหลดรายการหมวดหมู่ได้");
   }
 }
 
@@ -96,8 +122,8 @@ export async function getStory(slug: string): Promise<StoryDetail | null> {
     return await request<StoryDetail>(`/v1/stories/${encodeURIComponent(slug)}`);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
-    if (allowFixtureFallback() && slug === fallbackStory.slug) return fallbackStory;
-    throw new Error("Story is unavailable");
+    if (allowFixtureFallback()) return slug === fallbackStory.slug ? fallbackStory : null;
+    throw new Error("ไม่สามารถโหลดรายละเอียดนิยายได้");
   }
 }
 
@@ -108,9 +134,9 @@ export async function getTaxonomyStories(kind: "genres" | "tags", slug: string, 
     if (error instanceof ApiError && error.status === 404) {
       return { ...fallbackPage, items: [], pagination: { ...fallbackPage.pagination, total: 0, totalPages: 0 } };
     }
-    if (allowFixtureFallback() && (slug === "tien-hiep" || slug === "audio")) return fallbackPage;
+    if (allowFixtureFallback() && (slug === "tien-hiep" || slug === "huyen-huyen" || slug === "audio")) return fallbackPage;
     if (allowFixtureFallback()) return { ...fallbackPage, items: [], pagination: { ...fallbackPage.pagination, total: 0, totalPages: 0 } };
-    throw new Error("Collection is unavailable");
+    throw new Error("ไม่สามารถโหลดรายการนิยายในหมวดนี้ได้");
   }
 }
 
@@ -119,7 +145,7 @@ export async function getAudioStories(query = ""): Promise<StoryPage> {
     return await request<StoryPage>(`/v1/audio${query}`);
   } catch {
     if (allowFixtureFallback()) return fallbackPage;
-    throw new Error("Audio catalog is unavailable");
+    throw new Error("ไม่สามารถโหลดรายการนิยายเสียงได้");
   }
 }
 
@@ -128,8 +154,8 @@ export async function getChapter(storySlug: string, chapterSlug: string): Promis
     return await request<ChapterDetail>(`/v1/stories/${encodeURIComponent(storySlug)}/chapters/${encodeURIComponent(chapterSlug)}`);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
-    if (allowFixtureFallback() && storySlug === fallbackStory.slug) return fallbackChapter(chapterSlug);
-    throw new Error("Chapter is unavailable");
+    if (allowFixtureFallback()) return storySlug === fallbackStory.slug ? fallbackChapter(chapterSlug) : null;
+    throw new Error("ไม่สามารถโหลดเนื้อหาตอนนี้ได้");
   }
 }
 
@@ -148,15 +174,16 @@ export function audioSampleUrl(voiceId: string) {
 }
 
 export const ttsVoices = [
-  { id: "vi-VN-HoaiMyNeural", label: "Hoài My · nữ, tiếng Việt" },
-  { id: "vi-VN-NamMinhNeural", label: "Nam Minh · nam, tiếng Việt" },
+  { id: "vi-VN-HoaiMyNeural", label: "Hoài My · เสียงหญิง เวียดนาม" },
+  { id: "vi-VN-NamMinhNeural", label: "Nam Minh · เสียงชาย เวียดนาม" },
+  { id: "th-TH-PremwadeeNeural", label: "Premwadee · เสียงหญิง ไทย" },
 ] as const;
 
 export const ttsSamples = [
-  { id: "vi-female", label: "Tiếng Việt · Hoài My" },
-  { id: "vi-male", label: "Tiếng Việt · Nam Minh" },
   { id: "th-female", label: "ไทย · Premwadee" },
-  { id: "zh-female", label: "中文 · 晓晓" },
+  { id: "vi-female", label: "เวียดนาม · Hoài My" },
+  { id: "vi-male", label: "เวียดนาม · Nam Minh" },
+  { id: "zh-female", label: "จีน · Xiaoxiao" },
 ] as const;
 
 export async function getMe(): Promise<User | null> {
@@ -178,54 +205,6 @@ export async function login(email: string, password: string) {
 
 export async function logout() {
   return csrfRequest<{ loggedOut: boolean }>("/v1/auth/logout", { method: "POST" });
-}
-
-export async function enableStoryTTS(slug: string) {
-  return csrfRequest<{ slug: string; tracks: number }>(`/v1/admin/stories/${encodeURIComponent(slug)}/tts`, { method: "POST" });
-}
-
-export async function createStory(input: {
-  slug: string;
-  title: string;
-  description: string;
-  author: Pick<Taxonomy, "name" | "slug">;
-  status: "ongoing" | "completed" | "paused" | "dropped";
-  publishedAt?: string;
-}): Promise<StorySummary> {
-  return csrfRequest<StorySummary>("/v1/admin/stories", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-}
-
-export async function createChapter(storySlug: string, input: {
-  number: number;
-  slug: string;
-  title: string;
-  content: string;
-}): Promise<ChapterSummary> {
-  return csrfRequest<ChapterSummary>(`/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-}
-
-export async function setStoryVisibility(slug: string, visibility: "draft" | "public" | "hidden") {
-  return csrfRequest<{ updated: boolean }>(`/v1/admin/stories/${encodeURIComponent(slug)}/visibility`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ visibility }),
-  });
-}
-
-export async function setChapterVisibility(storySlug: string, chapterSlug: string, visibility: "draft" | "public" | "hidden") {
-  return csrfRequest<{ updated: boolean }>(`/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters/${encodeURIComponent(chapterSlug)}/visibility`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ visibility }),
-  });
 }
 
 export async function getProgress(): Promise<Progress[]> {
