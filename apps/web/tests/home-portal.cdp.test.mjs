@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const BASE_URL = process.env.PORTAL_BASE_URL || "http://127.0.0.1:6300";
+const BASE_URL = process.env.PORTAL_BASE_URL || process.env.WEB_BASE_URL || "http://127.0.0.1:6300";
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -34,23 +34,42 @@ class CDPClient {
       this.ws.addEventListener("open", resolve, { once: true });
       this.ws.addEventListener("error", (err) => reject(err.error || new Error("WebSocket error")), { once: true });
     });
+    const rejectAll = (reason) => {
+      for (const [id, entry] of this.pending.entries()) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error(reason));
+        this.pending.delete(id);
+      }
+    };
     this.ws.addEventListener("message", (event) => {
       const msg = JSON.parse(event.data);
       if (msg.id && this.pending.has(msg.id)) {
-        const { resolve, reject } = this.pending.get(msg.id);
+        const entry = this.pending.get(msg.id);
         this.pending.delete(msg.id);
-        if (msg.error) reject(new Error(`${msg.error.message} (${msg.error.code})`));
-        else resolve(msg.result);
+        clearTimeout(entry.timer);
+        if (msg.error) entry.reject(new Error(`${msg.error.message} (${msg.error.code})`));
+        else entry.resolve(msg.result);
       } else if (msg.method) {
         this.events.push(msg);
       }
     });
+    this.ws.addEventListener("close", (ev) => rejectAll(`CDP WebSocket closed (code=${ev?.code} reason=${ev?.reason || ""})`));
+    this.ws.addEventListener("error", (ev) => rejectAll(`CDP WebSocket errored (${ev?.message || ev?.error?.message || "unknown"})`));
   }
 
   send(method, params = {}) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP WebSocket not open for ${method}`));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error(`CDP call timed out after 20000ms: ${method}`));
+        }
+      }, 20000);
+      this.pending.set(id, { resolve, reject, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -84,6 +103,9 @@ async function launchBrowser() {
     [
       "--headless=new",
       "--disable-gpu",
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
       "--no-first-run",
       "--no-default-browser-check",
       "--remote-debugging-port=0",
@@ -93,11 +115,15 @@ async function launchBrowser() {
     { stdio: ["ignore", "pipe", "pipe"] }
   );
 
+  let disposed = false;
+  let chromeStderrTail = "";
   const wsUrl = await new Promise((resolve, reject) => {
     let stderrBuf = "";
     const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chrome DevTools WS. stderr=${stderrBuf}`)), 15000);
     proc.stderr.on("data", (chunk) => {
-      stderrBuf += chunk.toString("utf8");
+      const txt = chunk.toString("utf8");
+      stderrBuf += txt;
+      chromeStderrTail = (chromeStderrTail + txt).slice(-800);
       const match = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
       if (match) {
         clearTimeout(timer);
@@ -109,13 +135,20 @@ async function launchBrowser() {
       reject(new Error(`Chrome exited prematurely with code ${code}: ${stderrBuf}`));
     });
   });
+  proc.on("exit", (code, sig) => {
+    if (!disposed) {
+      console.error(`[home-portal CDP] Chrome exited unexpectedly (code=${code} sig=${sig}) stderr=${chromeStderrTail}`);
+    }
+  });
 
-  const targetRes = await fetch(wsUrl.replace("ws://", "http://").replace(/\/devtools\/browser\/.*/, "/json/list"));
+  const httpOrigin = wsUrl.replace("ws://", "http://").replace(/\/devtools\/browser\/.*/, "");
+  const targetRes = await fetch(`${httpOrigin}/json/list`);
   const targets = await targetRes.json();
   const pageTarget = targets.find((t) => t.type === "page");
   if (!pageTarget?.webSocketDebuggerUrl) {
     throw new Error("No page target found in Chrome");
   }
+  await fetch(`${httpOrigin}/json/new?about:blank`, { method: "PUT" }).catch(() => {});
 
   const cdp = new CDPClient(pageTarget.webSocketDebuggerUrl);
   await cdp.connect();
@@ -129,12 +162,18 @@ async function launchBrowser() {
   return {
     cdp,
     cleanup: () => {
+      disposed = true;
       cdp.close();
       try {
-        proc.kill("SIGKILL");
+        proc.kill("SIGTERM");
       } catch {
         // ignore
       }
+      setTimeout(() => {
+        try {
+          if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
+        } catch {}
+      }, 400);
       try {
         fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       } catch {
@@ -1260,12 +1299,25 @@ async function runTests() {
     console.log(`PASS TC-18 (Book Fan Shelf, desktopCols=${shelfDesktop.cols}, cards=${shelfDesktop.cardCount}, dLayout=${fanDLayout}, mobileCols=${shelfMobile.cols})`);
 
     console.log("ALL CDP TESTS PASSED!");
+    suiteCompleted = true;
   } finally {
     cleanup();
   }
 }
 
-runTests().catch((err) => {
-  console.error(err);
-  process.exit(1);
+let suiteCompleted = false;
+process.on("beforeExit", () => {
+  if (!suiteCompleted) {
+    console.error("FATAL: home-portal.cdp.test.mjs drained before reaching ALL CDP TESTS PASSED!");
+    process.exit(1);
+  }
 });
+
+runTests()
+  .then(() => {
+    assert.equal(suiteCompleted, true, "home-portal suite must reach explicit completion sentinel");
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

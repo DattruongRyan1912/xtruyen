@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -8,10 +10,11 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const webRoot = path.resolve(__dirname, "..");
 const localAxePath = path.resolve(__dirname, "../../../node_modules/.pnpm/axe-core@4.14.1/node_modules/axe-core/axe.min.js");
 const axeBundlePath = fs.existsSync(localAxePath) ? localAxePath : require.resolve("axe-core/axe.min.js");
 const SCREENSHOT_DIR = process.env.WAVE1_SCREENSHOT_DIR || "";
-const BASE_URL = process.env.PORTAL_BASE_URL || "http://127.0.0.1:6300";
+const BASE_URL = process.env.PORTAL_BASE_URL || process.env.WEB_BASE_URL || "http://127.0.0.1:6300";
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -49,24 +52,43 @@ class CDPClient {
       this.ws.addEventListener("open", resolve, { once: true });
       this.ws.addEventListener("error", (err) => reject(err.error || new Error("WebSocket error")), { once: true });
     });
+    const rejectAll = (reason) => {
+      for (const [id, entry] of this.pending.entries()) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error(reason));
+        this.pending.delete(id);
+      }
+    };
     this.ws.addEventListener("message", (event) => {
       const msg = JSON.parse(event.data);
       if (msg.id && this.pending.has(msg.id)) {
-        const { resolve, reject } = this.pending.get(msg.id);
+        const entry = this.pending.get(msg.id);
         this.pending.delete(msg.id);
-        if (msg.error) reject(new Error(`${msg.error.message} (${msg.error.code})`));
-        else resolve(msg.result);
+        clearTimeout(entry.timer);
+        if (msg.error) entry.reject(new Error(`${msg.error.message} (${msg.error.code})`));
+        else entry.resolve(msg.result);
       } else if (msg.method) {
         this.events.push(msg);
         for (const fn of this.eventListeners) fn(msg);
       }
     });
+    this.ws.addEventListener("close", (ev) => rejectAll(`CDP WebSocket closed (code=${ev?.code} reason=${ev?.reason || ""})`));
+    this.ws.addEventListener("error", (ev) => rejectAll(`CDP WebSocket errored (${ev?.message || ev?.error?.message || "unknown"})`));
   }
 
   send(method, params = {}) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP WebSocket not open for ${method}`));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error(`CDP call timed out after 20000ms: ${method}`));
+        }
+      }, 20000);
+      this.pending.set(id, { resolve, reject, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -304,6 +326,98 @@ async function checkWcagContrast(cdp) {
   })()`);
 }
 
+async function getFreePort() {
+  return await new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function verifyCatalogAndSearchApiError(cdp) {
+  assert.equal(
+    fs.existsSync(path.join(webRoot, ".next/BUILD_ID")),
+    true,
+    "apps/web/.next/BUILD_ID is required to test production SSR catalog/search API-error boundaries"
+  );
+  const stubServer = http.createServer((_req, res) => {
+    res.writeHead(500, { "Content-Type": "application/json" });
+    res.end('{"error":{"code":"UPSTREAM_DOWN","message":"backend down"}}');
+  });
+  await new Promise((resolve) => stubServer.listen(0, "127.0.0.1", resolve));
+  const stubAddr = stubServer.address();
+  const stubPort = typeof stubAddr === "object" && stubAddr ? stubAddr.port : 0;
+  const errWebPort = await getFreePort();
+  let errWebLogs = "";
+  const errWebProc = spawn(
+    process.execPath,
+    [path.join(webRoot, "node_modules/next/dist/bin/next"), "start", "-H", "127.0.0.1", "-p", String(errWebPort)],
+    {
+      cwd: webRoot,
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        PORT: String(errWebPort),
+        HOSTNAME: "127.0.0.1",
+        API_INTERNAL_URL: `http://127.0.0.1:${stubPort}`,
+        NEXT_PUBLIC_SITE_URL: `http://127.0.0.1:${errWebPort}`,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    }
+  );
+  errWebProc.stdout.on("data", (d) => { errWebLogs += d.toString("utf8"); });
+  errWebProc.stderr.on("data", (d) => { errWebLogs += d.toString("utf8"); });
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i++) {
+      try {
+        const probe = await fetch(`http://127.0.0.1:${errWebPort}/robots.txt`);
+        if (probe.status === 200) {
+          up = true;
+          break;
+        }
+      } catch {
+        // waiting for next start
+      }
+      await wait(150);
+    }
+    assert.equal(up, true, `Ephemeral next start failed to come up for A04 API-error test: ${errWebLogs}`);
+
+    for (const errPath of ["/truyen/", "/?s=test&post_type=wp-manga"]) {
+      const apiErrRes = await fetch(`http://127.0.0.1:${errWebPort}${errPath}`);
+      assert.equal(apiErrRes.status, 500, `A04 SSR API failure on ${errPath} must return HTTP 500 (not fake empty 200)`);
+      await navigateAndWait(cdp, `http://127.0.0.1:${errWebPort}${errPath}`);
+      const errView = await cdp.evaluate(`(() => {
+        const alertEl = document.querySelector('[role="alert"]');
+        const bodyText = document.body.innerText || '';
+        return {
+          hasAlert: Boolean(alertEl),
+          alertText: alertEl?.innerText || '',
+          hasZeroResultCopy: bodyText.includes('ไม่พบนิยายที่ตรงกับเงื่อนไข'),
+          hasXtruyen: /xtruyen/i.test(bodyText),
+        };
+      })()`);
+      assert.equal(errView.hasAlert, true, `A04 API error on ${errPath} must render [role="alert"] error boundary`);
+      assert.ok(errView.alertText.includes("เกิดข้อผิดพลาดชั่วคราว"), `A04 error boundary on ${errPath} must show Thai genericTitle, got: ${errView.alertText}`);
+      assert.ok(errView.alertText.includes("ไม่สามารถโหลดหน้านี้ได้ในขณะนี้"), `A04 error boundary on ${errPath} must show Thai genericBody, got: ${errView.alertText}`);
+      assert.equal(errView.hasZeroResultCopy, false, `A04 API error on ${errPath} must NOT masquerade as zero-result empty state`);
+      assert.equal(errView.hasXtruyen, false, `A04 API error on ${errPath} must not contain XTruyen`);
+      await runAxeAudit(cdp, `A04 API error (${errPath})`);
+    }
+  } finally {
+    try { errWebProc.kill("SIGTERM"); } catch {}
+    await new Promise((r) => setTimeout(r, 250));
+    try { if (errWebProc.exitCode === null) errWebProc.kill("SIGKILL"); } catch {}
+    await new Promise((resolve) => stubServer.close(resolve));
+  }
+}
+
 async function runTests() {
   const { cdp, cleanup } = await launchBrowser();
   try {
@@ -460,7 +574,8 @@ async function runTests() {
     await navigateAndWait(cdp, `${BASE_URL}/?s=__novellathai_no_match_999__&post_type=wp-manga`);
     const emptySearchText = await cdp.evaluate(`document.body.innerText || ''`);
     assert.ok(emptySearchText.includes("ไม่พบนิยายที่ตรงกับเงื่อนไข"), "Empty search must render Thai empty state copy");
-    console.log("PASS A01-A04 (Routes across 1440/768/390, filter, pagination, reload, back/forward, search hit/empty, th-TH, 0 overflow, 0 errors)");
+    await verifyCatalogAndSearchApiError(cdp);
+    console.log("PASS A01-A04 (Routes across 1440/768/390, filter, pagination, reload, back/forward, search hit/empty, catalog+search API error boundary, th-TH, 0 overflow, 0 errors)");
 
     // 3. Light/Dark WCAG AA + dLayout === 0 + strict axe-core WCAG 2A/2AA on public routes
     await setViewport(cdp, 1440, 900);
@@ -874,11 +989,26 @@ async function runTests() {
       await cdp.send("Fetch.disable").catch(() => undefined);
     }
 
-    // Invalid login attempt -> must reject with Thai error & keep guest view
+    // Invalid login attempt -> must wait for real HTTP 401 rejection, exact Thai error copy, zero session/workspace (timeout fails)
     const testEmailA = `cdp-th-a-${Date.now()}@example.com`;
     const testPass = "Password123!";
     await navigateAndWait(cdp, `${BASE_URL}/account/`);
     await cdp.evaluate(`(() => {
+      window.__lastLoginResult = { completed: false, status: 0, errorCode: '' };
+      const origFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const res = await origFetch(input, init);
+        if (String(input).includes('/v1/auth/login')) {
+          let code = '';
+          try {
+            const clone = res.clone();
+            const j = await clone.json();
+            code = j?.error?.code || '';
+          } catch {}
+          window.__lastLoginResult = { completed: true, status: res.status, errorCode: code };
+        }
+        return res;
+      };
       const setVal = (input, val) => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
         setter.call(input, val);
@@ -888,14 +1018,29 @@ async function runTests() {
       setVal(document.querySelector('.account-form input[type="password"]'), 'WrongPassword999!');
       document.querySelector('.account-form button[type="submit"]')?.click();
     })()`);
-    let invalidLoginMsg = "";
-    for (let i = 0; i < 25; i++) {
-      invalidLoginMsg = await cdp.evaluate(`document.querySelector('.account-panel .form-message')?.textContent || ''`);
-      if (invalidLoginMsg && !invalidLoginMsg.includes("ยังไม่ได้เข้าสู่ระบบ")) break;
+    let invalidLoginState = { completed: false, status: 0, errorCode: "", msg: "" };
+    let loginDone = false;
+    for (let i = 0; i < 30; i++) {
+      invalidLoginState = await cdp.evaluate(`({
+        ...(window.__lastLoginResult || { completed: false, status: 0, errorCode: '' }),
+        msg: document.querySelector('.account-panel .form-message')?.textContent || '',
+      })`);
+      if (
+        invalidLoginState.completed &&
+        invalidLoginState.msg.length > 0 &&
+        !invalidLoginState.msg.includes("ยังไม่ได้เข้าสู่ระบบ")
+      ) {
+        loginDone = true;
+        break;
+      }
       await wait(150);
     }
-    assert.equal(await cdp.evaluate(`Boolean(document.querySelector('.account-workspace'))`), false, "A06 invalid login must NOT authenticate user");
-    assert.ok(/[\u0E00-\u0E7F]/.test(invalidLoginMsg), `A06 invalid login must render Thai error message, got: ${invalidLoginMsg}`);
+    assert.equal(loginDone, true, `A06 invalid login request must complete and update error message before timeout: ${JSON.stringify(invalidLoginState)}`);
+    assert.equal(invalidLoginState.status, 401, `A06 invalid login must return HTTP 401 from /v1/auth/login, got: ${JSON.stringify(invalidLoginState)}`);
+    assert.equal(invalidLoginState.msg, "กรุณาเข้าสู่ระบบใหม่อีกครั้ง", `A06 invalid login must render exact localized 401 Thai copy, got: ${invalidLoginState.msg}`);
+    assert.equal(await cdp.evaluate(`Boolean(document.querySelector('.account-workspace'))`), false, "A06 invalid login must NOT authenticate user or mount workspace");
+    const meStatusAfterInvalidLogin = await cdp.evaluate(`fetch('/v1/auth/me', { credentials: 'include' }).then((r) => r.status)`);
+    assert.equal(meStatusAfterInvalidLogin, 401, "A06 invalid login must leave /v1/auth/me unauthenticated (401)");
     await runAxeAudit(cdp, "/account/ (invalid login error)");
 
     // Switch to register & create User A
@@ -1148,12 +1293,25 @@ async function runTests() {
 
     console.log("PASS SEO routes & 404 checks (/admin, unknown story 404, unknown chapter 404)");
     console.log("ALL PUBLIC-PAGES CDP TESTS PASSED!");
+    suiteCompleted = true;
   } finally {
     cleanup();
   }
 }
 
-runTests().catch((err) => {
-  console.error(err);
-  process.exit(1);
+let suiteCompleted = false;
+process.on("beforeExit", () => {
+  if (!suiteCompleted) {
+    console.error("FATAL: public-pages.cdp.test.mjs drained before reaching ALL PUBLIC-PAGES CDP TESTS PASSED!");
+    process.exit(1);
+  }
 });
+
+runTests()
+  .then(() => {
+    assert.equal(suiteCompleted, true, "public-pages suite must reach explicit completion sentinel");
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
