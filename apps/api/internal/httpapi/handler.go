@@ -6,6 +6,9 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -28,6 +31,7 @@ type Handler struct {
 	admin               repository.AdminStore
 	limiter             security.Limiter
 	cacheInvalidator    repository.CacheInvalidator
+	redisPing           func(context.Context) error
 	readyCheck          func(context.Context) error
 	onCacheError        func(error)
 	originPolicy        *OriginPolicy
@@ -43,6 +47,7 @@ type Handler struct {
 
 type HandlerOptions struct {
 	CacheInvalidator    repository.CacheInvalidator
+	RedisPing           func(context.Context) error
 	ReadyCheck          func(context.Context) error
 	OnCacheError        func(error)
 	CookieDomain        string
@@ -85,6 +90,7 @@ func NewFullHandlerWithOptions(catalog *service.Service, accounts *service.Accou
 		admin:               admin,
 		limiter:             limiter,
 		cacheInvalidator:    options.CacheInvalidator,
+		redisPing:           options.RedisPing,
 		readyCheck:          options.ReadyCheck,
 		onCacheError:        options.OnCacheError,
 		originPolicy:        originPolicy,
@@ -347,7 +353,7 @@ func (h *Handler) handleV1(writer http.ResponseWriter, request *http.Request, re
 		if !requireMethod(writer, requestID, request, http.MethodGet) {
 			return
 		}
-		handleStory(writer, request, requestID, h.service, parts[1])
+		h.handleStory(writer, request, requestID, parts[1])
 		return
 	}
 	if len(parts) == 3 && parts[0] == "stories" && parts[2] == "chapters" {
@@ -371,6 +377,7 @@ func (h *Handler) handleV1(writer http.ResponseWriter, request *http.Request, re
 			handleServiceError(writer, requestID, err)
 			return
 		}
+		h.recordStoryView(request.Context(), parts[1], parts[3])
 		writeJSON(writer, http.StatusOK, map[string]any{"data": chapter})
 		return
 	}
@@ -1009,13 +1016,40 @@ func decodeJSON(writer http.ResponseWriter, request *http.Request, requestID str
 	return true
 }
 
-func handleStory(writer http.ResponseWriter, request *http.Request, requestID string, catalog *service.Service, slug string) {
-	story, err := catalog.Story(request.Context(), slug)
+func decodeOptionalJSON(writer http.ResponseWriter, request *http.Request, requestID string, target any) bool {
+	if request.Body == nil {
+		return true
+	}
+	request.Body = http.MaxBytesReader(writer, request.Body, 256<<10)
+	decoder := json.NewDecoder(request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		writeError(writer, requestID, http.StatusBadRequest, "INVALID_JSON", "Request body is invalid", nil)
+		return false
+	}
+	return true
+}
+
+func (h *Handler) handleStory(writer http.ResponseWriter, request *http.Request, requestID, slug string) {
+	story, err := h.service.Story(request.Context(), slug)
 	if err != nil {
 		handleServiceError(writer, requestID, err)
 		return
 	}
+	h.recordStoryView(request.Context(), slug, "")
 	writeJSON(writer, http.StatusOK, map[string]any{"data": story})
+}
+
+func (h *Handler) recordStoryView(ctx context.Context, storySlug, chapterSlug string) {
+	if h.admin == nil {
+		return
+	}
+	if err := h.admin.RecordStoryView(ctx, storySlug, chapterSlug); err != nil {
+		slog.Default().Warn("record story view failed", "story", storySlug, "chapter", chapterSlug, "error", err)
+	}
 }
 
 func handleServiceError(writer http.ResponseWriter, requestID string, err error) {

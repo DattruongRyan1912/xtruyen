@@ -121,12 +121,14 @@ func main() {
 
 	catalogStore := repository.StoryStore(repo)
 	var cacheInvalidator repository.CacheInvalidator
+	var redisPing func(context.Context) error
 	closeCatalogCache := func() {}
 	if storyCache, err := repository.NewStoryCache(startupCtx, envOr("REDIS_URL", "redis://localhost:6379/0"), repo, 30*time.Second); err != nil {
 		logger.Warn("redis catalog cache unavailable; using database directly", "error", err)
 	} else {
 		catalogStore = storyCache
 		cacheInvalidator = storyCache
+		redisPing = storyCache.Ping
 		closeCatalogCache = func() { _ = storyCache.Close() }
 	}
 	defer closeCatalogCache()
@@ -159,6 +161,7 @@ func main() {
 		Addr: addr,
 		Handler: httpapi.NewFullHandlerWithOptions(catalog, accounts, adminStore, limiter, corsOrigin, cfg.AppEnv, httpapi.HandlerOptions{
 			CacheInvalidator:    cacheInvalidator,
+			RedisPing:           redisPing,
 			ReadyCheck:          readyCheck,
 			CookieDomain:        cfg.CookieDomain,
 			CoversDir:           cfg.CoversDir,

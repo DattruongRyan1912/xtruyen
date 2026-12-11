@@ -56,16 +56,27 @@ func (p *Postgres) CreateSession(ctx context.Context, userID int64, tokenHash st
 
 func (p *Postgres) FindUserBySession(ctx context.Context, tokenHash string) (domain.User, bool, error) {
 	var user domain.User
+	var sessionID int64
 	err := p.pool.QueryRow(ctx, `
-		SELECT u.id, u.email, COALESCE(u.password_hash, ''), u.role, u.status, u.created_at
-		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.expires_at > now() AND u.status = 'active'`, tokenHash).
-		Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.Status, &user.CreatedAt)
+		SELECT u.id, u.email, COALESCE(u.password_hash, ''), u.role, u.status, u.created_at, s.id
+		FROM sessions s
+		JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = $1
+		  AND s.revoked_at IS NULL
+		  AND s.expires_at > now()
+		  AND u.status = 'active'`, tokenHash).
+		Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Role, &user.Status, &user.CreatedAt, &sessionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, false, nil
 	}
 	if err != nil {
 		return domain.User{}, false, fmt.Errorf("find session: %w", err)
+	}
+	if _, err := p.pool.Exec(ctx, `UPDATE users SET last_active_at = now() WHERE id = $1 AND status = 'active'`, user.ID); err != nil {
+		return domain.User{}, false, fmt.Errorf("touch user last_active_at: %w", err)
+	}
+	if _, err := p.pool.Exec(ctx, `UPDATE sessions SET last_used_at = now() WHERE id = $1 AND revoked_at IS NULL`, sessionID); err != nil {
+		return domain.User{}, false, fmt.Errorf("touch session last_used_at: %w", err)
 	}
 	return user, true, nil
 }

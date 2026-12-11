@@ -225,13 +225,22 @@ func TestWave2_Postgres_Migration0005_And_SkipLocked(t *testing.T) {
 		t.Fatalf("GetDashboardStats: err=%v stats=%+v", err, stats)
 	}
 
-	// Test rollback 0005 down migration and re-apply up migration cleanly
-	if name, err := RollbackLastMigration(ctx, pg.Pool(), migrationsDir); err != nil {
-		t.Fatalf("RollbackLastMigration: %v", err)
-	} else if name != "0005_wave2_cms" {
-		t.Fatalf("rolled back %q, want 0005_wave2_cms", name)
+	// Test rollback through 0005 down migration (rolling back newer migrations if present) and re-apply cleanly
+	rolledBack := make([]string, 0, 2)
+	for {
+		name, err := RollbackLastMigration(ctx, pg.Pool(), migrationsDir)
+		if err != nil {
+			t.Fatalf("RollbackLastMigration: %v", err)
+		}
+		rolledBack = append(rolledBack, name)
+		if name == "0005_wave2_cms" {
+			break
+		}
+		if len(rolledBack) >= 4 {
+			t.Fatalf("did not reach 0005_wave2_cms; rolled back %v", rolledBack)
+		}
 	}
 	if err := ApplyMigrations(ctx, pg.Pool(), migrationsDir); err != nil {
-		t.Fatalf("re-apply 0005_wave2_cms: %v", err)
+		t.Fatalf("re-apply migrations: %v", err)
 	}
 }
