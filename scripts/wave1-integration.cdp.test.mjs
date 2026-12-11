@@ -129,6 +129,9 @@ async function launchBrowser({ extraArgs = [] } = {}) {
     [
       "--headless=new",
       "--disable-gpu",
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
       "--no-first-run",
       "--no-default-browser-check",
       "--remote-debugging-port=0",
@@ -177,8 +180,6 @@ async function launchBrowser({ extraArgs = [] } = {}) {
   await client.send("Page.enable");
   await client.send("Runtime.enable");
   await client.send("DOM.enable");
-  await client.send("Network.enable");
-  await client.send("Performance.enable");
   await client.send("Page.bringToFront");
   await client.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 
@@ -364,6 +365,7 @@ test(
       const webOrigin = `https://novellathai.test:${HTTPS_PROXY_PORT}`;
 
       await loginViaUI(client, `${adminOrigin}/login`, TEST_EMAIL, TEST_PASSWORD);
+      await client.send("Network.enable");
       const { cookies } = await client.send("Network.getAllCookies");
       const sessionCookie = cookies.find((c) => c.name === "xtruyen_session");
       assert.ok(sessionCookie, "expected xtruyen_session cookie over HTTPS proxy");

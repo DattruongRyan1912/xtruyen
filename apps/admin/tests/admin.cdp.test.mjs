@@ -1040,6 +1040,7 @@ async function run() {
     assert.equal(afterOpenRedirect, `${ADMIN_BASE_URL}/admin`, "B02 must sanitize external returnTo to /admin");
 
     // B13: Real derived dashboard metrics (no ~456, no static infra text)
+    await waitForText(cdp, "Trung bình 12.0 chương / truyện");
     const dashboardText = await cdp.evaluate("document.body.innerText");
     assert.ok(dashboardText.includes("Trung bình 12.0 chương / truyện"), "B13 must show real average chapters");
     assert.ok(dashboardText.includes("Trung bình 4.000 lượt đọc / truyện"), "B13 must show real average views");
