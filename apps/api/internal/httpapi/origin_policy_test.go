@@ -266,7 +266,7 @@ func TestHandlerMultiOriginCORSAndMutationOriginEnforcement(t *testing.T) {
 			}
 		}
 
-		// Disallowed Access-Control-Request-Method must be rejected even from allowed Origin
+		// Disallowed Access-Control-Request-Method must be rejected even from allowed Origin without ACAO
 		for _, badMethod := range []string{"TRACE", "CONNECT", "MKCOL", "get"} {
 			req := httptest.NewRequest(http.MethodOptions, "/v1/admin/stories", nil)
 			req.Header.Set("Origin", "https://admin.novellathai.com")
@@ -276,9 +276,12 @@ func TestHandlerMultiOriginCORSAndMutationOriginEnforcement(t *testing.T) {
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("badMethod %q OPTIONS status = %d, want 403", badMethod, rec.Code)
 			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+				t.Fatalf("badMethod %q OPTIONS leaked ACAO=%q", badMethod, got)
+			}
 		}
 
-		// Disallowed Access-Control-Request-Headers must be rejected even from allowed Origin
+		// Disallowed Access-Control-Request-Headers must be rejected even from allowed Origin without ACAO
 		for _, badHeader := range []string{"X-Evil-Header", "Content-Type, X-Bypass"} {
 			req := httptest.NewRequest(http.MethodOptions, "/v1/admin/stories", nil)
 			req.Header.Set("Origin", "https://admin.novellathai.com")
@@ -288,6 +291,9 @@ func TestHandlerMultiOriginCORSAndMutationOriginEnforcement(t *testing.T) {
 			handler.ServeHTTP(rec, req)
 			if rec.Code != http.StatusForbidden {
 				t.Fatalf("badHeader %q OPTIONS status = %d, want 403", badHeader, rec.Code)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+				t.Fatalf("badHeader %q OPTIONS leaked ACAO=%q", badHeader, got)
 			}
 		}
 	})

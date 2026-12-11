@@ -766,7 +766,7 @@ func (p *Postgres) BulkAdminChapters(ctx context.Context, storySlug string, inpu
 	if _, err := tx.Exec(ctx, `UPDATE stories SET updated_at = now() WHERE id = $1`, storyID); err != nil {
 		return 0, fmt.Errorf("update story timestamp: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO audit_logs (actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'chapter.bulk_' || $2, 'story', $3, json_build_object('count', $4)::jsonb)`, auditActor, input.Action, storySlug, count); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO audit_logs (actor_user_id, action, resource_type, resource_id, metadata) VALUES ($1, $2, 'story', $3, jsonb_build_object('count', $4::bigint))`, auditActor, "chapter.bulk_"+input.Action, storySlug, count); err != nil {
 		return 0, fmt.Errorf("insert audit log: %w", err)
 	}
 

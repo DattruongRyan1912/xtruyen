@@ -85,15 +85,11 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 	writer.Header().Set("X-Request-ID", requestID)
 	originValues := request.Header.Values("Origin")
+	matchedOrigin := ""
 	if len(originValues) == 1 {
-		if origin := h.originPolicy.Match(originValues[0]); origin != "" {
-			writer.Header().Set("Access-Control-Allow-Origin", origin)
-			writer.Header().Set("Access-Control-Allow-Credentials", "true")
-		}
+		matchedOrigin = h.originPolicy.Match(originValues[0])
 	}
 	writer.Header().Set("Vary", "Origin")
-	writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Request-ID, X-CSRF-Token")
-	writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
 	writer.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	writer.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -103,7 +99,7 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 
 	if request.Method == http.MethodOptions {
-		if len(originValues) != 1 || h.originPolicy.Match(originValues[0]) == "" {
+		if len(originValues) != 1 || matchedOrigin == "" {
 			writeError(writer, requestID, http.StatusForbidden, "ORIGIN_FORBIDDEN", "Origin is not allowed", nil)
 			return
 		}
@@ -115,14 +111,24 @@ func (h *Handler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			writeError(writer, requestID, http.StatusForbidden, "CORS_HEADERS_FORBIDDEN", "Requested CORS header is not allowed", nil)
 			return
 		}
+		writer.Header().Set("Access-Control-Allow-Origin", matchedOrigin)
+		writer.Header().Set("Access-Control-Allow-Credentials", "true")
+		writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Request-ID, X-CSRF-Token")
+		writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		writer.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if isStateChangingMethod(request.Method) && len(originValues) > 0 {
-		if len(originValues) != 1 || h.originPolicy.Match(originValues[0]) == "" {
+		if len(originValues) != 1 || matchedOrigin == "" {
 			writeError(writer, requestID, http.StatusForbidden, "ORIGIN_FORBIDDEN", "Origin is not allowed", nil)
 			return
 		}
+	}
+	if matchedOrigin != "" {
+		writer.Header().Set("Access-Control-Allow-Origin", matchedOrigin)
+		writer.Header().Set("Access-Control-Allow-Credentials", "true")
+		writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Request-ID, X-CSRF-Token")
+		writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 	}
 	path := strings.Trim(request.URL.Path, "/")
 	if path == "metrics" {
