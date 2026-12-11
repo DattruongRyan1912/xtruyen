@@ -8,14 +8,18 @@ import { formatRoleLabel, STUDIO_COPY } from "@/lib/copy.vi";
 import {
   canManageAudio,
   canManageFeedback,
+  canManageImport,
   canManageOperations,
   canManageStories,
   canManageTaxonomies,
+  canManageTranslations,
+  canManageTTSQueue,
   canManageUsers,
   canModerateComments,
   canPurgeCache,
   canViewAnalytics,
   canViewAuditLogs,
+  canViewPermissionsMatrix,
 } from "@/lib/permissions";
 import { useAdminUser } from "@/components/auth-guard";
 import { AdminDialog } from "@/components/dialog";
@@ -29,11 +33,15 @@ import {
   IconFileText,
   IconHeadphones,
   IconInbox,
+  IconLanguages,
   IconLogOut,
   IconMenu,
   IconPlus,
+  IconQueue,
+  IconShield,
   IconSliders,
   IconTag,
+  IconUpload,
   IconUsers,
   IconX,
   IconZap,
@@ -44,6 +52,13 @@ function getBreadcrumb(pathname: string): string {
   if (pathname === "/admin/analytics") return "Thống kê & Sức khoẻ";
   if (pathname === "/admin/taxonomy") return "Phân loại (Taxonomy)";
   if (pathname === "/admin/audio") return "Kho Audio & TTS";
+  if (pathname === "/admin/import" || pathname.startsWith("/admin/import/")) return "Nhập truyện hàng loạt";
+  if (pathname === "/admin/translations" || pathname.startsWith("/admin/translations/")) {
+    return "Biên tập song ngữ";
+  }
+  if (pathname === "/admin/tts-queue" || pathname.startsWith("/admin/tts-queue/")) {
+    return "Hàng đợi TTS";
+  }
   if (pathname === "/admin/stories") return "Kho truyện";
   if (pathname === "/admin/stories/new") return "Đăng truyện mới";
   if (pathname.includes("/chapters/new")) return "Thêm chương mới";
@@ -55,6 +70,12 @@ function getBreadcrumb(pathname: string): string {
   if (pathname === "/admin/users") return "Người dùng & Phân quyền";
   if (pathname === "/admin/logs") return "Nhật ký kiểm toán";
   if (pathname === "/admin/operations") return "Vận hành & SEO";
+  if (
+    pathname === "/admin/settings/permissions" ||
+    pathname.startsWith("/admin/settings/permissions/")
+  ) {
+    return "Ma trận phân quyền";
+  }
   return "Quản trị";
 }
 
@@ -70,14 +91,18 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const [loggingOut, setLoggingOut] = useState(false);
 
   const allowStories = canManageStories(user.role);
+  const allowImport = canManageImport(user.role);
+  const allowTranslations = canManageTranslations(user.role);
   const allowTaxonomies = canManageTaxonomies(user.role);
   const allowAudio = canManageAudio(user.role);
+  const allowTTSQueue = canManageTTSQueue(user.role);
   const allowComments = canModerateComments(user.role);
   const allowFeedback = canManageFeedback(user.role);
   const allowUsers = canManageUsers(user.role);
   const allowAnalytics = canViewAnalytics(user.role);
   const allowLogs = canViewAuditLogs(user.role);
   const allowOperations = canManageOperations(user.role);
+  const allowPermissionsMatrix = canViewPermissionsMatrix(user.role);
   const allowPurge = canPurgeCache(user.role);
 
   const handleConfirmPurge = async () => {
@@ -170,7 +195,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </Link>
           )}
 
-          {(allowStories || allowTaxonomies || allowAudio) && (
+          {(allowStories ||
+            allowImport ||
+            allowTranslations ||
+            allowTaxonomies ||
+            allowAudio ||
+            allowTTSQueue) && (
             <>
               <div className="studio-nav-section">Quản lý nội dung</div>
               {allowStories && (
@@ -198,6 +228,34 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   </Link>
                 </>
               )}
+              {allowImport && (
+                <Link
+                  href="/admin/import"
+                  className={`studio-nav-item ${
+                    pathname === "/admin/import" || pathname.startsWith("/admin/import/")
+                      ? "active"
+                      : ""
+                  }`}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <IconUpload size={17} />
+                  <span>Nhập truyện hàng loạt</span>
+                </Link>
+              )}
+              {allowTranslations && (
+                <Link
+                  href="/admin/translations"
+                  className={`studio-nav-item ${
+                    pathname === "/admin/translations" || pathname.startsWith("/admin/translations/")
+                      ? "active"
+                      : ""
+                  }`}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <IconLanguages size={17} />
+                  <span>Biên tập song ngữ</span>
+                </Link>
+              )}
               {allowTaxonomies && (
                 <Link
                   href="/admin/taxonomy"
@@ -216,6 +274,20 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 >
                   <IconHeadphones size={17} />
                   <span>Kho Audio &amp; TTS</span>
+                </Link>
+              )}
+              {allowTTSQueue && (
+                <Link
+                  href="/admin/tts-queue"
+                  className={`studio-nav-item ${
+                    pathname === "/admin/tts-queue" || pathname.startsWith("/admin/tts-queue/")
+                      ? "active"
+                      : ""
+                  }`}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <IconQueue size={17} />
+                  <span>Hàng đợi TTS</span>
                 </Link>
               )}
             </>
@@ -276,6 +348,21 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             >
               <IconFileText size={17} />
               <span>Nhật ký kiểm toán</span>
+            </Link>
+          )}
+          {allowPermissionsMatrix && (
+            <Link
+              href="/admin/settings/permissions"
+              className={`studio-nav-item ${
+                pathname === "/admin/settings/permissions" ||
+                pathname.startsWith("/admin/settings/permissions/")
+                  ? "active"
+                  : ""
+              }`}
+              onClick={() => setMobileOpen(false)}
+            >
+              <IconShield size={17} />
+              <span>Ma trận phân quyền</span>
             </Link>
           )}
           {allowPurge && (

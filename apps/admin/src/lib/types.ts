@@ -445,3 +445,170 @@ export type AdminPublishDueResult = {
   storySlugs: string[];
   chapterIds: string[];
 };
+
+// Wave 4: Import Pipeline, Bilingual Translations, TTS Queue & Permissions Matrix
+export type ImportCommitMode = "fail_on_conflict" | "skip_conflicts";
+
+export type AdminImportChapterPreview = {
+  number: number;
+  slug: string;
+  title: string;
+  wordCount: number;
+  checksumSha256?: string;
+  status: "ready" | "conflict" | "imported" | "skipped" | string;
+  reason?: string;
+  conflictReason?: string;
+};
+
+export type AdminImportBatch = {
+  id: string;
+  fileName: string;
+  fileFormat: "txt" | "json" | "epub" | string;
+  fileSizeBytes?: number;
+  sha256: string;
+  storySlug: string;
+  storyTitle: string;
+  authorName?: string;
+  status: "preview" | "ready" | "committed" | "partial" | "failed" | string;
+  commitMode?: ImportCommitMode | string;
+  totalChapters: number;
+  readyCount: number;
+  conflictCount: number;
+  importedCount?: number;
+  skippedCount?: number;
+  createdByEmail?: string;
+  createdAt: string;
+  committedAt?: string | null;
+};
+
+export type AdminImportBatchDetail = AdminImportBatch & {
+  chapters: AdminImportChapterPreview[];
+};
+
+export type AdminImportBatchList = {
+  items: AdminImportBatch[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+};
+
+export type AdminImportCommitResult = {
+  batch: AdminImportBatch;
+  importedCount: number;
+  skippedCount: number;
+  storySlug?: string;
+};
+
+export type TranslationStatus = "pending" | "draft" | "needs_review" | "approved" | string;
+export type TranslatorSource = "manual" | "agy_cli" | "local_sync" | string;
+
+export type AdminTranslationItem = {
+  id?: string | number;
+  storyId?: string | number;
+  storySlug: string;
+  storyTitle?: string;
+  chapterId?: string | number;
+  chapterNumber: number;
+  chapterSlug: string;
+  chapterTitle?: string;
+  language: string;
+  sourceLanguage?: string;
+  sourceTitle?: string;
+  translatedTitle: string;
+  status: TranslationStatus;
+  translatorSource: TranslatorSource;
+  version: number;
+  approvedByEmail?: string | null;
+  approvedAt?: string | null;
+  updatedAt: string;
+};
+
+export type AdminTranslationDetail = AdminTranslationItem & {
+  sourceContent: string;
+  translatedContent: string;
+};
+
+export type AdminTranslationList = {
+  items: AdminTranslationItem[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+};
+
+export type AdminTranslationSaveInput = {
+  language: string;
+  translatedTitle: string;
+  translatedContent: string;
+  status: "draft" | "needs_review";
+  translatorSource?: string;
+  expectedVersion: number;
+};
+
+export type AdminTranslationApproveInput = {
+  language: string;
+  expectedVersion: number;
+  note?: string;
+};
+
+export type TTSJobStatus = "queued" | "running" | "ready" | "failed" | "canceled" | string;
+
+export type AdminTTSJob = {
+  id: string;
+  storySlug: string;
+  storyTitle?: string;
+  chapterSlug: string;
+  chapterTitle?: string;
+  chapterNumber?: number;
+  provider: string;
+  voice: string;
+  format: "wav" | "mp3" | string;
+  status: TTSJobStatus;
+  attempt: number;
+  maxAttempts?: number;
+  durationSeconds?: number | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  streamUrl?: string | null;
+  queuedAt?: string;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type AdminTTSJobList = {
+  items: AdminTTSJob[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+};
+
+export type AdminTTSEnqueueInput = {
+  storySlug: string;
+  chapterSlugs: string[];
+  provider: string;
+  voice: string;
+  format: "wav" | "mp3";
+};
+
+export type AdminTTSEnqueueResult = {
+  jobs: AdminTTSJob[];
+  enqueuedCount: number;
+};
+
+export type AdminPermissionCapabilityRow = {
+  key: string;
+  label: string;
+  description?: string;
+  category?: string;
+  roles: Record<string, boolean>;
+};
+
+export type AdminPermissionsMatrix = {
+  roles: string[];
+  capabilities: AdminPermissionCapabilityRow[];
+  updatedAt?: string;
+};
