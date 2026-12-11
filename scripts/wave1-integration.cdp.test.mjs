@@ -58,8 +58,8 @@ class CDPClient {
         this.pending.delete(id);
       }
     };
-    this.ws.addEventListener("close", () => rejectAll("CDP WebSocket closed"));
-    this.ws.addEventListener("error", () => rejectAll("CDP WebSocket errored"));
+    this.ws.addEventListener("close", (ev) => rejectAll(`CDP WebSocket closed (code=${ev?.code} reason=${ev?.reason || ""})`));
+    this.ws.addEventListener("error", (ev) => rejectAll(`CDP WebSocket errored (${ev?.message || ev?.error?.message || "unknown"})`));
   }
 
   send(method, params = {}) {
@@ -137,6 +137,8 @@ async function launchBrowser({ extraArgs = [] } = {}) {
   );
 
   let stderrBuf = "";
+  let procExited = "";
+  let disposed = false;
   const wsUrl = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chrome DevTools WS. stderr=${stderrBuf}`)), 15000);
     proc.stderr.on("data", (chunk) => {
@@ -147,10 +149,17 @@ async function launchBrowser({ extraArgs = [] } = {}) {
         resolve(match[1]);
       }
     });
-    proc.once("exit", (code) => {
+    proc.once("exit", (code, sig) => {
+      procExited = `code=${code} sig=${sig}`;
       clearTimeout(timer);
-      reject(new Error(`Chrome exited early (${code}): ${stderrBuf}`));
+      reject(new Error(`Chrome exited early (${procExited}): ${stderrBuf}`));
     });
+  });
+  proc.on("exit", (code, sig) => {
+    procExited = `code=${code} sig=${sig}`;
+    if (!disposed) {
+      console.error(`[CDP diagnostic] Chrome exited unexpectedly (${procExited}) stderr_tail=${stderrBuf.slice(-400)}`);
+    }
   });
 
   const targetRes = await fetch(wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*/, "/json/list"));
@@ -171,6 +180,7 @@ async function launchBrowser({ extraArgs = [] } = {}) {
   return {
     client,
     async dispose() {
+      disposed = true;
       client.close();
       try {
         proc.kill("SIGKILL");
