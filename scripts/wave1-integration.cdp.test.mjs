@@ -811,7 +811,10 @@ test("Runtime Port-Guard & Down Isolation: refuses occupied ports, tears down ru
     assert.equal(fs.existsSync(statePath), true, "Live startup must write state file");
     const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
     const apiEntry = (state.pids || []).find((p) => p.name === "api");
-    assert.ok(apiEntry?.pid > 1 && apiEntry?.cmd, `State file must record api pid + cmd identity, got ${JSON.stringify(apiEntry)}`);
+    assert.ok(
+      apiEntry?.pid > 1 && apiEntry?.cmd && apiEntry?.startTime && apiEntry?.runToken === state.runId,
+      `State file must record api pid + cmd + startTime + runToken identity, got ${JSON.stringify(apiEntry)}`
+    );
     const readyRes = await fetch("http://127.0.0.1:18089/readyz");
     assert.equal(readyRes.status, 200, "Isolated API must respond 200 on /readyz before teardown");
 
@@ -829,9 +832,17 @@ test("Runtime Port-Guard & Down Isolation: refuses occupied ports, tears down ru
       sock.on("error", reject);
     });
 
-    // 3) PID reuse safety: stale state file pointing at unrelatedProc.pid with mismatched cmd must NOT kill unrelated process
+    // 3a) PID reuse safety (identical command string, wrong startTime/runToken): must NOT kill unrelated process
+    const actualUnrelatedCmd = spawnSync("ps", ["-p", String(unrelatedProc.pid), "-o", "command="], { encoding: "utf8" }).stdout.trim();
     fs.writeFileSync(statePath, JSON.stringify({
-      pids: [{ name: "api", pid: unrelatedProc.pid, port: unrelatedPort, cmd: "/tmp/stale-deleted-wave1-api-binary" }],
+      pids: [{
+        name: "node",
+        pid: unrelatedProc.pid,
+        port: unrelatedPort,
+        cmd: actualUnrelatedCmd,
+        startTime: "Thu Jan  1 00:00:00 1970",
+        runToken: "wave1-stale-token",
+      }],
     }));
     const downMismatch = spawnSync("bash", ["scripts/wave1-runtime.sh", "down"], {
       cwd: process.cwd(),
@@ -839,6 +850,18 @@ test("Runtime Port-Guard & Down Isolation: refuses occupied ports, tears down ru
       encoding: "utf8",
     });
     assert.equal(downMismatch.status, 0);
+    process.kill(unrelatedProc.pid, 0);
+
+    // 3b) Fail-closed when required startTime/runToken identity is missing: must NOT fall back to marker or kill PID
+    fs.writeFileSync(statePath, JSON.stringify({
+      pids: [{ name: "web", pid: unrelatedProc.pid, port: unrelatedPort, cmd: actualUnrelatedCmd }],
+    }));
+    const downMissingId = spawnSync("bash", ["scripts/wave1-runtime.sh", "down"], {
+      cwd: process.cwd(),
+      env: envBase,
+      encoding: "utf8",
+    });
+    assert.equal(downMissingId.status, 0);
     process.kill(unrelatedProc.pid, 0);
   } finally {
     spawnSync("bash", ["scripts/wave1-runtime.sh", "down"], { cwd: process.cwd(), env: envBase, encoding: "utf8" });

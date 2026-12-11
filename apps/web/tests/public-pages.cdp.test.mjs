@@ -395,15 +395,72 @@ async function runTests() {
       }
     }
 
-    // Search results & empty state behavior (A01/A02)
+    // A04: Search hit/empty state, filter form, pagination + reload + back/forward, and client API error handling
     await setViewport(cdp, 1440, 900);
+    await navigateAndWait(cdp, `${BASE_URL}/truyen/`);
+    await cdp.evaluate(`(() => {
+      const sortSel = document.querySelector('select[name="sort"]');
+      const statusSel = document.querySelector('select[name="status"]');
+      sortSel.value = 'views';
+      statusSel.value = 'completed';
+      document.querySelector('form.filter-bar button[type="submit"]')?.click();
+    })()`);
+    for (let i = 0; i < 30; i++) {
+      const ok = await cdp.evaluate(`window.location.search.includes('sort=views') && window.location.search.includes('status=completed')`);
+      if (ok) break;
+      await wait(120);
+    }
+    const filterResult = await cdp.evaluate(`({
+      search: window.location.search,
+      cardCount: document.querySelectorAll('.story-card').length,
+      hasCompleted: (document.body.innerText || '').includes('จบแล้ว'),
+    })`);
+    assert.ok(filterResult.search.includes("sort=views") && filterResult.search.includes("status=completed"), `A04 filter query must update URL, got ${filterResult.search}`);
+    assert.ok(filterResult.cardCount > 0 && filterResult.hasCompleted, `A04 completed filter must render matching completed stories: ${JSON.stringify(filterResult)}`);
+
+    // Pagination + reload + history back/forward
+    await navigateAndWait(cdp, `${BASE_URL}/truyen/`);
+    await cdp.evaluate(`document.querySelector('.pagination a[href*="page=2"]')?.click()`);
+    for (let i = 0; i < 30; i++) {
+      if (await cdp.evaluate(`window.location.search.includes('page=2')`)) break;
+      await wait(120);
+    }
+    const p2Href = await cdp.evaluate(`window.location.href`);
+    assert.ok(p2Href.includes("page=2"), `A04 pagination click must advance to page=2, got ${p2Href}`);
+    const p2FirstTitle = await cdp.evaluate(`document.querySelector('.story-title')?.textContent?.trim() || ''`);
+    await cdp.send("Page.reload");
+    for (let i = 0; i < 30; i++) {
+      if (await cdp.evaluate(`document.readyState === 'complete' && Boolean(document.querySelector('.story-title'))`)) break;
+      await wait(120);
+    }
+    assert.equal(await cdp.evaluate(`window.location.search.includes('page=2')`), true, "A04 page=2 must survive hard reload");
+    await cdp.evaluate(`window.history.back()`);
+    let backTitle = p2FirstTitle;
+    for (let i = 0; i < 30; i++) {
+      const state = await cdp.evaluate(`({
+        search: window.location.search,
+        title: document.querySelector('.story-title')?.textContent?.trim() || '',
+      })`);
+      backTitle = state.title;
+      if (!state.search.includes('page=2') && state.title && state.title !== p2FirstTitle) break;
+      await wait(120);
+    }
+    assert.notEqual(backTitle, p2FirstTitle, "A04 history.back() must restore page 1 list");
+    await cdp.evaluate(`window.history.forward()`);
+    for (let i = 0; i < 30; i++) {
+      if (await cdp.evaluate(`window.location.search.includes('page=2')`)) break;
+      await wait(120);
+    }
+    assert.equal(await cdp.evaluate(`window.location.search.includes('page=2')`), true, "A04 history.forward() must return to page=2");
+
+    // Search query hit & empty state behavior
     await navigateAndWait(cdp, `${BASE_URL}/?s=${encodeURIComponent("Wave 1 Public Story 01")}&post_type=wp-manga`);
     const hitSearchText = await cdp.evaluate(`document.body.innerText || ''`);
     assert.ok(hitSearchText.includes("Wave 1 Public Story 01"), "Search query must render matching story title");
     await navigateAndWait(cdp, `${BASE_URL}/?s=__novellathai_no_match_999__&post_type=wp-manga`);
     const emptySearchText = await cdp.evaluate(`document.body.innerText || ''`);
     assert.ok(emptySearchText.includes("ไม่พบนิยายที่ตรงกับเงื่อนไข"), "Empty search must render Thai empty state copy");
-    console.log("PASS A01-A04 (All public routes across 1440/768/390, th-TH, 0 Vietnamese UI leaks, search hit/empty state, 0 overflow, 0 errors)");
+    console.log("PASS A01-A04 (Routes across 1440/768/390, filter, pagination, reload, back/forward, search hit/empty, th-TH, 0 overflow, 0 errors)");
 
     // 3. Light/Dark WCAG AA + dLayout === 0 + strict axe-core WCAG 2A/2AA on public routes
     await setViewport(cdp, 1440, 900);
@@ -441,8 +498,8 @@ async function runTests() {
     await setViewport(cdp, 1440, 900);
     console.log("PASS WCAG AA Light/Dark + dLayout === 0 + axe-core (/truyen/)");
 
-    // Axe WCAG 2A/2AA audit on Home, Audio catalog, Account, and Feedback
-    for (const axeRoute of ["/", "/audio/", "/account/", "/feedback/"]) {
+    // Axe WCAG 2A/2AA audit across full public route matrix (home, taxonomy, audio, demo, account, feedback)
+    for (const axeRoute of ["/", "/theloai/tien-hiep/", "/tag/audio/", "/audio/", "/demo/", "/account/", "/feedback/"]) {
       await navigateAndWait(cdp, `${BASE_URL}${axeRoute}`);
       await runAxeAudit(cdp, axeRoute);
     }
@@ -505,13 +562,13 @@ async function runTests() {
       sleepSelect.value = '15';
       sleepSelect.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
-    await wait(120);
+    await wait(1300);
     const timerActive = await cdp.evaluate(`(() => ({
       remainingText: document.querySelector('.audio-sleep-remaining')?.textContent || '',
       playbackRate: document.querySelector('.audio-element')?.playbackRate || 0,
       srcAfterVoice: document.querySelector('.audio-element')?.getAttribute('src') || '',
     }))()`);
-    assert.ok(timerActive.remainingText.includes("15:00") || /\d+:\d{2}/.test(timerActive.remainingText), `Sleep timer must display countdown, got: ${timerActive.remainingText}`);
+    assert.ok(!timerActive.remainingText.includes("15:00") && /14:5\d/.test(timerActive.remainingText), `Sleep timer countdown must actively tick down from 15:00, got: ${timerActive.remainingText}`);
     assert.equal(timerActive.playbackRate, 1.5, `Speed selector must update playbackRate to 1.5, got: ${timerActive.playbackRate}`);
     assert.ok(timerActive.srcAfterVoice.includes("th-TH-PremwadeeNeural"), `Voice switch must update audio src (${timerActive.srcAfterVoice})`);
     await cdp.evaluate(`document.querySelector('.audio-sleep-cancel')?.click()`);
@@ -542,6 +599,29 @@ async function runTests() {
     assert.equal(playingState?.paused, false, `Audio must transition out of paused into real playback: ${JSON.stringify(playingState)}`);
     assert.ok(playingState.statusClass.includes("audio-status-playing"), `Audio UI must reach audio-status-playing (not loading): ${JSON.stringify(playingState)}`);
     assert.ok(playingState.currentTime > 0.05, `Audio currentTime must advance during playback: ${playingState?.currentTime}`);
+
+    // Verify sleep timer expiration genuinely auto-pauses active <audio> playback and shows notice
+    await cdp.evaluate(`(() => {
+      window.__origSetInterval = window.setInterval;
+      window.setInterval = (fn, ms, ...args) => window.__origSetInterval(fn, ms === 1000 ? 1 : ms, ...args);
+      const sleepSelect = document.querySelector('select[aria-label="ตั้งเวลาปิด"]');
+      sleepSelect.value = '15';
+      sleepSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    let sleepExpired = { paused: false, notice: "" };
+    for (let i = 0; i < 100; i++) {
+      sleepExpired = await cdp.evaluate(`({
+        paused: document.querySelector('.audio-element')?.paused ?? false,
+        notice: document.querySelector('.audio-status')?.textContent || '',
+      })`);
+      if (sleepExpired.paused && sleepExpired.notice.includes("หยุดเล่นอัตโนมัติ")) break;
+      await wait(100);
+    }
+    await cdp.evaluate(`(() => { if (window.__origSetInterval) { window.setInterval = window.__origSetInterval; delete window.__origSetInterval; } })()`);
+    assert.equal(sleepExpired.paused, true, `Sleep timer expiry must pause playing <audio>: ${JSON.stringify(sleepExpired)}`);
+    assert.ok(sleepExpired.notice.includes("หยุดเล่นอัตโนมัติตามเวลาที่ตั้งไว้แล้ว"), `Sleep timer expiry must render Thai notice, got: ${sleepExpired.notice}`);
+    await clickTrusted(cdp, ".audio-main-button");
+    await wait(180);
 
     // Seek forward +15s and verify currentTime actually jumps
     const timeBeforeSkip = await cdp.evaluate(`document.querySelector('.audio-element')?.currentTime || 0`);
@@ -638,7 +718,7 @@ async function runTests() {
       await wait(150);
     }
     await wait(250);
-    await runAxeAudit(cdp, "reader chapter 1");
+    await runAxeAudit(cdp, "reader chapter 1 (light)");
     const readerInitial = await cdp.evaluate(`(() => {
       const ld = Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((s) => JSON.parse(s.textContent || '{}'));
       const trigger = document.querySelector('.reader-settings-trigger');
@@ -667,8 +747,9 @@ async function runTests() {
     assert.equal(readerInitial.prevBoundaryDisabled, true, "Chapter 1 Previous control must have disabled boundary class");
     assert.equal(readerInitial.nextLinkTag, "A", "Chapter 1 Next control must be a clickable <a> link");
     await wait(120);
+    await runAxeAudit(cdp, "reader chapter 1 (settings popover open)");
 
-    // Change reader theme to sepia, fontSize to 24, lineHeight to 2.2 -> verify persistence across reload
+    // Change reader theme to sepia, fontSize to 24, lineHeight to 2.2 -> verify persistence across reload & axe-core on sepia + dark
     await cdp.evaluate(`(() => {
       const setRange = (el, val) => {
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -684,6 +765,18 @@ async function runTests() {
     })()`);
     await wait(150);
     await navigateAndWait(cdp, `${BASE_URL}${storyData.firstChapterHref}`);
+    await runAxeAudit(cdp, "reader chapter 1 (sepia)");
+    await cdp.evaluate(`(() => {
+      document.querySelector('.reader-settings-trigger')?.click();
+      document.querySelectorAll('.reader-theme-button')[3]?.click();
+    })()`);
+    await wait(150);
+    await runAxeAudit(cdp, "reader chapter 1 (dark)");
+    await cdp.evaluate(`(() => {
+      document.querySelectorAll('.reader-theme-button')[1]?.click();
+      document.querySelector('.reader-settings-trigger')?.click();
+    })()`);
+    await wait(100);
     const persistedPrefs = await cdp.evaluate(`(() => {
       const shell = document.querySelector('.reader-shell');
       const raw = window.localStorage.getItem('xtruyen-reader-preferences');
@@ -748,10 +841,64 @@ async function runTests() {
     assert.equal(lastChapterBoundary.nextDisabled, true, "Last chapter Next control must carry disabled class");
     console.log("PASS A09 (Reader click navigation, content replacement, prefs persistence, first/last boundaries)");
 
-    // 5. A06-A08 Real /account register -> bookmark -> /history persistence -> Cross-user isolation -> /feedback HTTP 201
+    // 5. A06-A08 Client API failure + Invalid Login failure -> Real /account register -> bookmark -> /history persistence -> Cross-user isolation -> /feedback validation/error/HTTP 202
+    // Client API error state on /account (/v1/auth/me returning 500 must render Thai error & pass axe)
+    let failAuthMe = true;
+    const detachAuthFetch = cdp.onEvent((msg) => {
+      if (msg.method === "Fetch.requestPaused" && failAuthMe) {
+        void cdp.send("Fetch.fulfillRequest", {
+          requestId: msg.params.requestId,
+          responseCode: 500,
+          responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+          body: Buffer.from('{"error":{"code":"INTERNAL_ERROR"}}').toString("base64"),
+        }).catch(() => undefined);
+      } else if (msg.method === "Fetch.requestPaused") {
+        void cdp.send("Fetch.continueRequest", { requestId: msg.params.requestId }).catch(() => undefined);
+      }
+    });
+    try {
+      await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/v1/auth/me" }] });
+      await navigateAndWait(cdp, `${BASE_URL}/account/`);
+      let authErrMsg = "";
+      for (let i = 0; i < 25; i++) {
+        authErrMsg = await cdp.evaluate(`document.querySelector('.account-panel .form-message')?.textContent || ''`);
+        if (authErrMsg.includes("ไม่สามารถตรวจสอบสถานะบัญชีได้")) break;
+        await wait(120);
+      }
+      assert.ok(authErrMsg.includes("ไม่สามารถตรวจสอบสถานะบัญชีได้"), `A06 API error must show Thai fallback, got: ${authErrMsg}`);
+      assert.equal(await cdp.evaluate(`Boolean(document.querySelector('.account-workspace'))`), false, "A06 API error must NOT render workspace");
+      await runAxeAudit(cdp, "/account/ (API error state)");
+    } finally {
+      failAuthMe = false;
+      detachAuthFetch();
+      await cdp.send("Fetch.disable").catch(() => undefined);
+    }
+
+    // Invalid login attempt -> must reject with Thai error & keep guest view
     const testEmailA = `cdp-th-a-${Date.now()}@example.com`;
     const testPass = "Password123!";
     await navigateAndWait(cdp, `${BASE_URL}/account/`);
+    await cdp.evaluate(`(() => {
+      const setVal = (input, val) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, val);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      setVal(document.querySelector('.account-form input[type="email"]'), ${JSON.stringify(testEmailA)});
+      setVal(document.querySelector('.account-form input[type="password"]'), 'WrongPassword999!');
+      document.querySelector('.account-form button[type="submit"]')?.click();
+    })()`);
+    let invalidLoginMsg = "";
+    for (let i = 0; i < 25; i++) {
+      invalidLoginMsg = await cdp.evaluate(`document.querySelector('.account-panel .form-message')?.textContent || ''`);
+      if (invalidLoginMsg && !invalidLoginMsg.includes("ยังไม่ได้เข้าสู่ระบบ")) break;
+      await wait(150);
+    }
+    assert.equal(await cdp.evaluate(`Boolean(document.querySelector('.account-workspace'))`), false, "A06 invalid login must NOT authenticate user");
+    assert.ok(/[\u0E00-\u0E7F]/.test(invalidLoginMsg), `A06 invalid login must render Thai error message, got: ${invalidLoginMsg}`);
+    await runAxeAudit(cdp, "/account/ (invalid login error)");
+
+    // Switch to register & create User A
     await cdp.evaluate(`document.querySelector('.account-panel .text-button')?.click()`);
     await wait(120);
     await cdp.evaluate(`(() => {
@@ -805,6 +952,7 @@ async function runTests() {
       `Array.from(document.querySelectorAll('.bookmark-list a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(audioTargetHref.replace(/\/$/, ''))}))`
     );
     assert.equal(accountBookmarkSaved, true, `A07 failed: User A /account must persist bookmarked story ${audioTargetHref}`);
+    await runAxeAudit(cdp, "/account/ (authenticated + bookmarks)");
 
     // Open chapter while logged in to save reading progress, then verify persistence on /history/
     await navigateAndWait(cdp, `${BASE_URL}${storyData.firstChapterHref}`);
@@ -829,6 +977,7 @@ async function runTests() {
       hasReadStory: Array.from(document.querySelectorAll('.history-list a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(audioTargetHref.replace(/\/$/, ''))})),
     })`);
     assert.equal(historyA.hasReadStory, true, `A07 failed: User A /history must persist reading progress for ${audioTargetHref}`);
+    await runAxeAudit(cdp, "/history/ (authenticated)");
 
     // Cross-user isolation check with User B in a separate clean browser session
     const userB = await launchBrowser();
@@ -873,26 +1022,93 @@ async function runTests() {
       userB.cleanup();
     }
 
-    // A08: Submit real feedback and verify Thai success confirmation (must not be error copy)
+    // A08: Invalid feedback blocked (0 requests) + API 500 error never fakes success + real POST /v1/feedback HTTP 202 confirmation
     await navigateAndWait(cdp, `${BASE_URL}/feedback/`);
-    await cdp.evaluate(`(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-      const ta = document.querySelector('.account-form textarea');
-      setter.call(ta, 'ทดสอบส่งข้อเสนอแนะภาษาไทย E2E');
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-      document.querySelector('.account-form button[type="submit"]')?.click();
-    })()`);
-    let fbMsg = "";
-    for (let i = 0; i < 25; i++) {
-      fbMsg = await cdp.evaluate(`document.querySelector('.form-message')?.textContent || ''`);
-      if (fbMsg.trim().length > 0) break;
-      await wait(150);
+    let feedbackMode = "block";
+    let interceptedCount = 0;
+    const detachFbFetch = cdp.onEvent((msg) => {
+      if (msg.method !== "Fetch.requestPaused") return;
+      interceptedCount += 1;
+      if (feedbackMode === "fail500") {
+        void cdp.send("Fetch.fulfillRequest", {
+          requestId: msg.params.requestId,
+          responseCode: 500,
+          responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+          body: Buffer.from('{"error":{"code":"SERVER_ERROR"}}').toString("base64"),
+        }).catch(() => undefined);
+      } else {
+        void cdp.send("Fetch.continueRequest", { requestId: msg.params.requestId }).catch(() => undefined);
+      }
+    });
+    try {
+      await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/v1/feedback" }] });
+
+      // 1) Invalid empty submission must fail client validity and emit ZERO network requests
+      const emptyValidity = await cdp.evaluate(`(() => {
+        const ta = document.querySelector('.account-form textarea');
+        ta.value = '';
+        document.querySelector('.account-form button[type="submit"]')?.click();
+        return { valueMissing: Boolean(ta.validity?.valueMissing), msg: document.querySelector('.form-message')?.textContent || '' };
+      })()`);
+      await wait(200);
+      assert.equal(emptyValidity.valueMissing, true, "A08 empty feedback must fail required constraint");
+      assert.equal(interceptedCount, 0, "A08 invalid feedback must NOT dispatch /v1/feedback request");
+
+      // 2) Server 500 failure must render Thai error and must NEVER report success confirmation
+      feedbackMode = "fail500";
+      await cdp.evaluate(`(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        const ta = document.querySelector('.account-form textarea');
+        setter.call(ta, 'ทดสอบ API error state บน Feedback');
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('.account-form button[type="submit"]')?.click();
+      })()`);
+      let fbErr = "";
+      for (let i = 0; i < 25; i++) {
+        fbErr = await cdp.evaluate(`document.querySelector('.form-message')?.textContent || ''`);
+        if (fbErr.trim().length > 0) break;
+        await wait(120);
+      }
+      assert.equal(interceptedCount, 1, "A08 error-path submit must attempt /v1/feedback once");
+      assert.ok(fbErr.includes("ไม่สามารถ"), `A08 API error must show Thai error text, got: ${fbErr}`);
+      assert.equal(fbErr.includes("ได้รับข้อมูลของคุณเรียบร้อยแล้ว"), false, "A08 API error must NEVER report success");
+      await runAxeAudit(cdp, "/feedback/ (API error state)");
+
+      // 3) Real valid POST /v1/feedback -> verify actual HTTP 202 response and Thai success confirmation
+      await cdp.send("Fetch.disable");
+      await cdp.evaluate(`(() => {
+        window.__lastFeedbackStatus = 0;
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const res = await origFetch(input, init);
+          if (String(input).includes('/v1/feedback')) {
+            window.__lastFeedbackStatus = res.status;
+          }
+          return res;
+        };
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        const ta = document.querySelector('.account-form textarea');
+        setter.call(ta, 'ทดสอบส่งข้อเสนอแนะภาษาไทย E2E');
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('.account-form button[type="submit"]')?.click();
+      })()`);
+      let fbRes = { status: 0, msg: "" };
+      for (let i = 0; i < 25; i++) {
+        fbRes = await cdp.evaluate(`({
+          status: window.__lastFeedbackStatus || 0,
+          msg: document.querySelector('.form-message')?.textContent || '',
+        })`);
+        if (fbRes.status > 0 && fbRes.msg.trim().length > 0) break;
+        await wait(150);
+      }
+      assert.equal(fbRes.status, 202, `A08 real feedback submit must return HTTP 202, got ${fbRes.status}`);
+      assert.equal(fbRes.msg, "ได้รับข้อมูลของคุณเรียบร้อยแล้ว ขอบคุณสำหรับคำแนะนำ!", `A08 feedback must display Thai success copy, got: ${fbRes.msg}`);
+      await runAxeAudit(cdp, "/feedback/ (success state)");
+    } finally {
+      detachFbFetch();
+      await cdp.send("Fetch.disable").catch(() => undefined);
     }
-    assert.ok(
-      /[\u0E00-\u0E7F]/.test(fbMsg) && !/ไม่สามารถ|ถี่เกินไป/.test(fbMsg),
-      `A08 failed: Feedback submission must return Thai success confirmation, got: ${fbMsg}`
-    );
-    console.log("PASS A06-A08 (Real /account + bookmark + /history persistence + user isolation + /feedback)");
+    console.log("PASS A06-A08 (API error, invalid login, /account + bookmark + /history persistence, isolation, /feedback invalid/500/202)");
 
     // 6. SEO routes & 404 checks
     const robotsRes = await fetch(`${BASE_URL}/robots.txt`);

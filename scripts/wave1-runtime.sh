@@ -108,6 +108,7 @@ wait_http_ok() {
 }
 
 start_https_proxy() {
+  local run_token="${1:-}"
   mkdir -p "$CERT_DIR"
   local key_file="$CERT_DIR/novellathai.test.key"
   local crt_file="$CERT_DIR/novellathai.test.crt"
@@ -119,6 +120,7 @@ start_https_proxy() {
       -addext "subjectAltName=DNS:novellathai.test,DNS:admin.novellathai.test" >/dev/null 2>&1
   fi
 
+  WAVE1_RUN_TOKEN="$run_token" \
   TLS_KEY="$key_file" \
   TLS_CERT="$crt_file" \
   WAVE1_API_PORT="$API_PORT" \
@@ -224,19 +226,23 @@ append_pid_json() {
   local name="$2"
   local pid="$3"
   local port="$4"
+  local run_token="$5"
   node -e '
 const { execFileSync } = require("node:child_process");
 const arr = JSON.parse(process.argv[1] || "[]");
 const name = process.argv[2];
 const pid = Number(process.argv[3]);
 const port = Number(process.argv[4]);
+const runToken = process.argv[5] || "";
 let cmd = "";
+let startTime = "";
 try {
   cmd = execFileSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" }).trim();
+  startTime = execFileSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8" }).trim();
 } catch {}
-arr.push({ name, pid, port, cmd });
+arr.push({ name, pid, port, cmd, startTime, runToken });
 console.log(JSON.stringify(arr));
-' "$current_json" "$name" "$pid" "$port"
+' "$current_json" "$name" "$pid" "$port" "$run_token"
 }
 
 cleanup_pids_from_json() {
@@ -250,25 +256,33 @@ if (entries.length === 0) process.exit(0);
 
 const verifiedRoots = [];
 for (const entry of entries) {
+  // Fail-closed: require exact command, immutable OS kernel lstart, and per-run WAVE1_RUN_TOKEN.
+  if (!entry.cmd || !entry.startTime || !entry.runToken) {
+    console.error(`Skipping PID ${entry.pid} (${entry.name}): missing required identity tuple (fail-closed)`);
+    continue;
+  }
   let actualCmd = "";
+  let actualStart = "";
+  let actualEnvCmd = "";
   try {
     actualCmd = execFileSync("ps", ["-p", String(entry.pid), "-o", "command="], { encoding: "utf8" }).trim();
+    actualStart = execFileSync("ps", ["-p", String(entry.pid), "-o", "lstart="], { encoding: "utf8" }).trim();
+    actualEnvCmd = execFileSync("ps", ["eww", "-p", String(entry.pid), "-o", "command="], { encoding: "utf8" });
   } catch {
     continue;
   }
-  if (!actualCmd) continue;
-  // Verify PID identity before signaling so OS PID reuse cannot kill an unrelated process.
-  if (entry.cmd) {
-    if (actualCmd !== entry.cmd && !actualCmd.includes(entry.cmd) && !entry.cmd.includes(actualCmd)) {
-      console.error(`Skipping PID ${entry.pid} (${entry.name}): identity mismatch expected=${entry.cmd} actual=${actualCmd}`);
-      continue;
-    }
-  } else {
-    const marker = entry.name === "api" ? "wave1-api" : entry.name === "web" || entry.name === "admin" ? "next" : "node";
-    if (!actualCmd.includes(marker)) {
-      console.error(`Skipping PID ${entry.pid} (${entry.name}): missing marker=${marker} actual=${actualCmd}`);
-      continue;
-    }
+  if (!actualCmd || !actualStart) continue;
+  if (actualCmd !== entry.cmd) {
+    console.error(`Skipping PID ${entry.pid} (${entry.name}): command mismatch expected=${entry.cmd} actual=${actualCmd}`);
+    continue;
+  }
+  if (actualStart !== entry.startTime) {
+    console.error(`Skipping PID ${entry.pid} (${entry.name}): startTime mismatch expected=${entry.startTime} actual=${actualStart}`);
+    continue;
+  }
+  if (!actualEnvCmd.includes(`WAVE1_RUN_TOKEN=${entry.runToken}`)) {
+    console.error(`Skipping PID ${entry.pid} (${entry.name}): runToken mismatch expected=${entry.runToken}`);
+    continue;
   }
   verifiedRoots.push(entry.pid);
 }
@@ -358,6 +372,7 @@ console.log(alive.join(","));
     cookie_domain=".novellathai.test"
   fi
 
+  local run_id="wave1-$(date +%Y%m%d-%H%M%S)-$$-$RANDOM"
   local pids_json="[]"
   local api_pid="" web_pid="" admin_pid="" https_pid=""
 
@@ -368,6 +383,7 @@ console.log(alive.join(","));
   }
   trap rollback_on_error EXIT
 
+  WAVE1_RUN_TOKEN="$run_id" \
   APP_ENV=test \
   HTTP_ADDR="127.0.0.1:${API_PORT}" \
   DATABASE_URL="$db_url" \
@@ -378,7 +394,7 @@ console.log(alive.join(","));
   COOKIE_DOMAIN="$cookie_domain" \
     "$BIN_DIR/wave1-api" >"$LOG_DIR/api.log" 2>&1 &
   api_pid=$!
-  pids_json="$(append_pid_json "$pids_json" "api" "$api_pid" "$API_PORT")"
+  pids_json="$(append_pid_json "$pids_json" "api" "$api_pid" "$API_PORT" "$run_id")"
   wait_http_ok "http://127.0.0.1:${API_PORT}/readyz" "wave1-api" 60
 
   if [[ "$MODE" == "full" ]]; then
@@ -392,6 +408,7 @@ console.log(alive.join(","));
     NEXT_PUBLIC_API_URL="${WAVE1_PUBLIC_API_URL:-}" \
       pnpm --dir "$REPO_ROOT" --filter @novellathai/admin build >"$LOG_DIR/admin-build.log" 2>&1
 
+    WAVE1_RUN_TOKEN="$run_id" \
     PORT="$WEB_PORT" \
     HOSTNAME="127.0.0.1" \
     API_INTERNAL_URL="http://127.0.0.1:${API_PORT}" \
@@ -399,8 +416,9 @@ console.log(alive.join(","));
     NEXT_PUBLIC_API_URL="${WAVE1_PUBLIC_API_URL:-}" \
       pnpm --dir "$REPO_ROOT" --filter @xtruyen/web exec next start -H 127.0.0.1 -p "$WEB_PORT" >"$LOG_DIR/web.log" 2>&1 &
     web_pid=$!
-    pids_json="$(append_pid_json "$pids_json" "web" "$web_pid" "$WEB_PORT")"
+    pids_json="$(append_pid_json "$pids_json" "web" "$web_pid" "$WEB_PORT" "$run_id")"
 
+    WAVE1_RUN_TOKEN="$run_id" \
     PORT="$ADMIN_PORT" \
     HOSTNAME="127.0.0.1" \
     API_INTERNAL_URL="http://127.0.0.1:${API_PORT}" \
@@ -408,7 +426,7 @@ console.log(alive.join(","));
     NEXT_PUBLIC_API_URL="${WAVE1_PUBLIC_API_URL:-}" \
       pnpm --dir "$REPO_ROOT" --filter @novellathai/admin exec next start -H 127.0.0.1 -p "$ADMIN_PORT" >"$LOG_DIR/admin.log" 2>&1 &
     admin_pid=$!
-    pids_json="$(append_pid_json "$pids_json" "admin" "$admin_pid" "$ADMIN_PORT")"
+    pids_json="$(append_pid_json "$pids_json" "admin" "$admin_pid" "$ADMIN_PORT" "$run_id")"
 
     wait_http_ok "http://127.0.0.1:${WEB_PORT}/" "web" 120
     wait_http_ok "http://127.0.0.1:${ADMIN_PORT}/login" "admin" 120
@@ -416,8 +434,8 @@ console.log(alive.join(","));
 
   local cert_spki=""
   if [[ "$HTTPS_ENABLED" == "1" ]]; then
-    https_pid="$(start_https_proxy)"
-    pids_json="$(append_pid_json "$pids_json" "https-proxy" "$https_pid" "$HTTPS_PORT")"
+    https_pid="$(start_https_proxy "$run_id")"
+    pids_json="$(append_pid_json "$pids_json" "https-proxy" "$https_pid" "$HTTPS_PORT" "$run_id")"
     for _ in $(seq 1 20); do
       if curl -k --noproxy '*' --silent --fail --output /dev/null "https://127.0.0.1:${HTTPS_PORT}/healthz" 2>/dev/null; then
         break
@@ -430,7 +448,7 @@ console.log(alive.join(","));
 
   trap - EXIT
 
-  RUN_ID="wave1-$(date +%Y%m%d-%H%M%S)-$$" \
+  RUN_ID="$run_id" \
   WAVE1_MODE="$MODE" \
   WAVE1_HTTPS_PROFILE="$HTTPS_ENABLED" \
   COMPOSE_FILE="$COMPOSE_FILE" \
