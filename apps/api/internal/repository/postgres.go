@@ -314,7 +314,14 @@ func (p *Postgres) loadChapters(ctx context.Context, ids []int64, byID map[int64
 }
 
 func (p *Postgres) loadAudioTracks(ctx context.Context, ids []int64, byID map[int64]*domain.Story) error {
-	rows, err := p.pool.Query(ctx, `SELECT id, story_id, chapter_id, title, duration_ms, sequence FROM audio_tracks WHERE story_id = ANY($1) AND status = 'ready' ORDER BY story_id, sequence`, ids)
+	rows, err := p.pool.Query(ctx, `
+		SELECT at.id, at.story_id, at.chapter_id, COALESCE(c.slug, ''), at.title, at.duration_ms, at.sequence
+		FROM audio_tracks at
+		LEFT JOIN chapters c ON c.id = at.chapter_id
+		WHERE at.story_id = ANY($1)
+		  AND at.status = 'ready'
+		  AND (at.chapter_id IS NULL OR (c.visibility = 'public' AND c.deleted_at IS NULL))
+		ORDER BY at.story_id, at.sequence`, ids)
 	if err != nil {
 		return fmt.Errorf("load audio tracks: %w", err)
 	}
@@ -322,15 +329,17 @@ func (p *Postgres) loadAudioTracks(ctx context.Context, ids []int64, byID map[in
 	for rows.Next() {
 		var trackID, storyID int64
 		var chapterID *int64
+		var chapterSlug string
 		var duration int64
 		var track domain.AudioTrack
-		if err := rows.Scan(&trackID, &storyID, &chapterID, &track.Title, &duration, &track.Sequence); err != nil {
+		if err := rows.Scan(&trackID, &storyID, &chapterID, &chapterSlug, &track.Title, &duration, &track.Sequence); err != nil {
 			return fmt.Errorf("scan audio track: %w", err)
 		}
 		track.ID = strconv.FormatInt(trackID, 10)
 		track.DurationSeconds = int(duration / 1000)
+		track.ChapterSlug = chapterSlug
 		if story := byID[storyID]; story != nil {
-			if chapterID != nil {
+			if track.ChapterSlug == "" && chapterID != nil {
 				chapterIDString := strconv.FormatInt(*chapterID, 10)
 				for _, chapter := range story.Chapters {
 					if chapter.ID == chapterIDString {
