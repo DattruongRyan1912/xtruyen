@@ -9,6 +9,14 @@ import { fileURLToPath } from "node:url";
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
 const adminRoot = path.resolve(testsDir, "..");
 const axeBundlePath = path.join(adminRoot, "node_modules/axe-core/axe.min.js");
+const SCREENSHOT_DIR = process.env.WAVE1_SCREENSHOT_DIR || "";
+
+async function captureScreenshot(cdp, filename) {
+  if (!SCREENSHOT_DIR) return;
+  fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
+  fs.writeFileSync(path.join(SCREENSHOT_DIR, filename), Buffer.from(data, "base64"));
+}
 
 const ADMIN_PORT = Number(process.env.ADMIN_PORT || "6301");
 const ADMIN_BASE_URL = `http://127.0.0.1:${ADMIN_PORT}`;
@@ -911,11 +919,10 @@ async function runAxeAudit(cdp, label) {
       }))
     };
   })()`);
-  const blocking = result.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   assert.equal(
-    blocking.length,
+    result.violations.length,
     0,
-    `Axe serious/critical violations on ${label}: ${JSON.stringify(blocking, null, 2)}`
+    `Axe WCAG 2A/2AA violations on ${label}: ${JSON.stringify(result.violations, null, 2)}`
   );
 }
 
@@ -1020,10 +1027,12 @@ async function run() {
     assert.equal(b10Check.hasThemeToggle, false, "B10 must not render any theme toggle");
 
     await runAxeAudit(cdp, "/login");
+    await captureScreenshot(cdp, "admin-login-1440.png");
 
     // B02: Invalid credentials & open-redirect rejection
     await loginThroughUi(cdp, "admin@novellathai.local", "wrong-password", "/login?returnTo=//evil.com");
     await waitForText(cdp, "Email hoặc mật khẩu không đúng");
+    await captureScreenshot(cdp, "admin-login-error.png");
 
     await loginThroughUi(cdp, "admin@novellathai.local", "password-123", "/login?returnTo=https://evil.com/phish");
     await waitForText(cdp, "Tổng quan Studio");
@@ -1056,6 +1065,7 @@ async function run() {
     await navigateAndWait(cdp, `${ADMIN_BASE_URL}/admin`);
     await waitForText(cdp, "Trung bình 12.0 chương / truyện");
     await runAxeAudit(cdp, "/admin");
+    await captureScreenshot(cdp, "admin-dashboard-1440.png");
 
     // B08: Keyboard Tab/Shift-Tab focus trap + Escape cancel on modal (Purge Cache)
     const triggerFocused = await cdp.evaluate(`(() => {
@@ -1187,6 +1197,7 @@ async function run() {
       delBtn.click();
     })()`);
     await waitForSelector(cdp, '[role="dialog"] textarea');
+    await captureScreenshot(cdp, "admin-delete-modal.png");
     await setInputValue(cdp, '[role="dialog"] textarea', "Tạm gỡ để kiểm tra");
     await clickByText(cdp, '[role="dialog"] button[type="submit"]', "Xác nhận xoá");
     await waitForText(cdp, "Đã xoá tạm thời truyện");
@@ -1241,6 +1252,7 @@ async function run() {
       const layoutMetrics = await measureLayoutMetrics(cdp);
       assert.equal(layoutMetrics.dLayout, 0, `B14 expected Performance.LayoutCount dLayout === 0 at ${w}x${h}, got ${layoutMetrics.dLayout}`);
       assert.equal(layoutMetrics.cls, 0, `B14 expected CLS === 0 at ${w}x${h}, got ${layoutMetrics.cls}`);
+      if (w === 390) await captureScreenshot(cdp, "admin-stories-390.png");
     }
 
     // Mobile drawer interaction at 390x844

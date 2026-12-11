@@ -19,6 +19,7 @@ const TRACK_C_EXACT = new Set([
   "apps/api/internal/httpapi/admin_rbac_test.go",
   "apps/api/internal/repository/postgres.go",
   "apps/api/internal/repository/postgres_accounts.go",
+  "apps/api/internal/repository/postgres_admin.go",
   "deploy/.env.example",
   "deploy/Dockerfile.web",
   "deploy/Dockerfile.admin",

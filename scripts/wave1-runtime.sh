@@ -10,7 +10,7 @@ LOG_DIR="$EVIDENCE_DIR/logs"
 BIN_DIR="$EVIDENCE_DIR/bin"
 CERT_DIR="$EVIDENCE_DIR/certs"
 COMPOSE_FILE="$REPO_ROOT/deploy/compose.e2e.yaml"
-COMPOSE_PROJECT="novellathai-wave1-e2e"
+COMPOSE_PROJECT="${WAVE1_COMPOSE_PROJECT:-novellathai-wave1-e2e}"
 
 PG_PORT="${WAVE1_PG_PORT:-15433}"
 REDIS_PORT="${WAVE1_REDIS_PORT:-6381}"
@@ -219,14 +219,60 @@ fs.writeFileSync(process.env.STATE_FILE, JSON.stringify(state, null, 2) + "\n", 
 '
 }
 
+append_pid_json() {
+  local current_json="$1"
+  local name="$2"
+  local pid="$3"
+  local port="$4"
+  node -e '
+const { execFileSync } = require("node:child_process");
+const arr = JSON.parse(process.argv[1] || "[]");
+const name = process.argv[2];
+const pid = Number(process.argv[3]);
+const port = Number(process.argv[4]);
+let cmd = "";
+try {
+  cmd = execFileSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" }).trim();
+} catch {}
+arr.push({ name, pid, port, cmd });
+console.log(JSON.stringify(arr));
+' "$current_json" "$name" "$pid" "$port"
+}
+
 cleanup_pids_from_json() {
   local pids_json="$1"
   node -e '
 const { execFileSync } = require("node:child_process");
-const roots = JSON.parse(process.argv[1] || "[]")
-  .map((e) => e && e.pid)
-  .filter((pid) => Number.isInteger(pid) && pid > 1);
-if (roots.length === 0) process.exit(0);
+const entries = JSON.parse(process.argv[1] || "[]").filter(
+  (e) => e && Number.isInteger(e.pid) && e.pid > 1
+);
+if (entries.length === 0) process.exit(0);
+
+const verifiedRoots = [];
+for (const entry of entries) {
+  let actualCmd = "";
+  try {
+    actualCmd = execFileSync("ps", ["-p", String(entry.pid), "-o", "command="], { encoding: "utf8" }).trim();
+  } catch {
+    continue;
+  }
+  if (!actualCmd) continue;
+  // Verify PID identity before signaling so OS PID reuse cannot kill an unrelated process.
+  if (entry.cmd) {
+    if (actualCmd !== entry.cmd && !actualCmd.includes(entry.cmd) && !entry.cmd.includes(actualCmd)) {
+      console.error(`Skipping PID ${entry.pid} (${entry.name}): identity mismatch expected=${entry.cmd} actual=${actualCmd}`);
+      continue;
+    }
+  } else {
+    const marker = entry.name === "api" ? "wave1-api" : entry.name === "web" || entry.name === "admin" ? "next" : "node";
+    if (!actualCmd.includes(marker)) {
+      console.error(`Skipping PID ${entry.pid} (${entry.name}): missing marker=${marker} actual=${actualCmd}`);
+      continue;
+    }
+  }
+  verifiedRoots.push(entry.pid);
+}
+if (verifiedRoots.length === 0) process.exit(0);
 
 const collectTree = (seedPids) => {
   const seen = new Set(seedPids);
@@ -247,7 +293,7 @@ const collectTree = (seedPids) => {
   return Array.from(seen).filter((p) => p > 1).reverse();
 };
 
-const targets = collectTree(roots);
+const targets = collectTree(verifiedRoots);
 for (const pid of targets) {
   try { process.kill(pid, "SIGTERM"); } catch {}
 }
@@ -290,7 +336,7 @@ console.log(alive.join(","));
 
   require_ports_free
 
-  E2E_POSTGRES_PASSWORD="$E2E_PG_PASSWORD" docker compose -f "$COMPOSE_FILE" up -d --wait
+  COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT" WAVE1_PG_PORT="$PG_PORT" WAVE1_REDIS_PORT="$REDIS_PORT" E2E_POSTGRES_PASSWORD="$E2E_PG_PASSWORD" docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" up -d --wait
 
   local db_url="postgres://xtruyen:${E2E_PG_PASSWORD}@127.0.0.1:${PG_PORT}/novellathai_e2e_wave1?sslmode=disable"
   local redis_url="redis://127.0.0.1:${REDIS_PORT}/0"
@@ -299,7 +345,10 @@ console.log(alive.join(","));
   DATABASE_URL="$db_url" \
   MIGRATIONS_DIR="$REPO_ROOT/apps/api/migrations" \
   WAVE1_FIXTURE_PASSWORD="$FIXTURE_PASSWORD" \
-    go -C "$REPO_ROOT/apps/api" run ./cmd/wave1fixture >"$LOG_DIR/wave1fixture.log" 2>&1
+    go -C "$REPO_ROOT/apps/api" run ./cmd/wave1fixture >"$LOG_DIR/wave1fixture.log" 2>&1 || {
+      cat "$LOG_DIR/wave1fixture.log" >&2 || true
+      exit 1
+    }
 
   go -C "$REPO_ROOT/apps/api" build -o "$BIN_DIR/wave1-api" ./cmd/api
 
@@ -314,7 +363,7 @@ console.log(alive.join(","));
 
   rollback_on_error() {
     cleanup_pids_from_json "$pids_json"
-    E2E_POSTGRES_PASSWORD="$E2E_PG_PASSWORD" docker compose -f "$COMPOSE_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
+    E2E_POSTGRES_PASSWORD="$E2E_PG_PASSWORD" docker compose -p "$COMPOSE_PROJECT" -f "$COMPOSE_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
     rm -f "$STATE_FILE"
   }
   trap rollback_on_error EXIT
@@ -329,7 +378,7 @@ console.log(alive.join(","));
   COOKIE_DOMAIN="$cookie_domain" \
     "$BIN_DIR/wave1-api" >"$LOG_DIR/api.log" 2>&1 &
   api_pid=$!
-  pids_json="$(node -e 'const arr=JSON.parse(process.argv[1]); arr.push({name:"api",pid:Number(process.argv[2]),port:Number(process.argv[3])}); console.log(JSON.stringify(arr));' "$pids_json" "$api_pid" "$API_PORT")"
+  pids_json="$(append_pid_json "$pids_json" "api" "$api_pid" "$API_PORT")"
   wait_http_ok "http://127.0.0.1:${API_PORT}/readyz" "wave1-api" 60
 
   if [[ "$MODE" == "full" ]]; then
@@ -350,7 +399,7 @@ console.log(alive.join(","));
     NEXT_PUBLIC_API_URL="${WAVE1_PUBLIC_API_URL:-}" \
       pnpm --dir "$REPO_ROOT" --filter @xtruyen/web exec next start -H 127.0.0.1 -p "$WEB_PORT" >"$LOG_DIR/web.log" 2>&1 &
     web_pid=$!
-    pids_json="$(node -e 'const arr=JSON.parse(process.argv[1]); arr.push({name:"web",pid:Number(process.argv[2]),port:Number(process.argv[3])}); console.log(JSON.stringify(arr));' "$pids_json" "$web_pid" "$WEB_PORT")"
+    pids_json="$(append_pid_json "$pids_json" "web" "$web_pid" "$WEB_PORT")"
 
     PORT="$ADMIN_PORT" \
     HOSTNAME="127.0.0.1" \
@@ -359,7 +408,7 @@ console.log(alive.join(","));
     NEXT_PUBLIC_API_URL="${WAVE1_PUBLIC_API_URL:-}" \
       pnpm --dir "$REPO_ROOT" --filter @novellathai/admin exec next start -H 127.0.0.1 -p "$ADMIN_PORT" >"$LOG_DIR/admin.log" 2>&1 &
     admin_pid=$!
-    pids_json="$(node -e 'const arr=JSON.parse(process.argv[1]); arr.push({name:"admin",pid:Number(process.argv[2]),port:Number(process.argv[3])}); console.log(JSON.stringify(arr));' "$pids_json" "$admin_pid" "$ADMIN_PORT")"
+    pids_json="$(append_pid_json "$pids_json" "admin" "$admin_pid" "$ADMIN_PORT")"
 
     wait_http_ok "http://127.0.0.1:${WEB_PORT}/" "web" 120
     wait_http_ok "http://127.0.0.1:${ADMIN_PORT}/login" "admin" 120
@@ -368,7 +417,7 @@ console.log(alive.join(","));
   local cert_spki=""
   if [[ "$HTTPS_ENABLED" == "1" ]]; then
     https_pid="$(start_https_proxy)"
-    pids_json="$(node -e 'const arr=JSON.parse(process.argv[1]); arr.push({name:"https-proxy",pid:Number(process.argv[2]),port:Number(process.argv[3])}); console.log(JSON.stringify(arr));' "$pids_json" "$https_pid" "$HTTPS_PORT")"
+    pids_json="$(append_pid_json "$pids_json" "https-proxy" "$https_pid" "$HTTPS_PORT")"
     for _ in $(seq 1 20); do
       if curl -k --noproxy '*' --silent --fail --output /dev/null "https://127.0.0.1:${HTTPS_PORT}/healthz" 2>/dev/null; then
         break
@@ -489,18 +538,20 @@ cmd_down() {
     exit 0
   fi
 
-  local pids_json compose_file
+  local pids_json compose_file compose_project
   pids_json="$(node -e 'const fs=require("node:fs"); const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); console.log(JSON.stringify(s.pids||[]));' "$STATE_FILE")"
   compose_file="$(node -e 'const fs=require("node:fs"); const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); console.log(s.composeFile||"");' "$STATE_FILE")"
+  compose_project="$(node -e 'const fs=require("node:fs"); const s=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); console.log(s.composeProject||"");' "$STATE_FILE")"
+  compose_project="${compose_project:-$COMPOSE_PROJECT}"
 
   cleanup_pids_from_json "$pids_json"
 
   if [[ -n "$compose_file" && -f "$compose_file" ]]; then
-    E2E_POSTGRES_PASSWORD="$E2E_PG_PASSWORD" docker compose -f "$compose_file" down -v --remove-orphans
+    E2E_POSTGRES_PASSWORD="$E2E_PG_PASSWORD" docker compose -p "$compose_project" -f "$compose_file" down -v --remove-orphans
   fi
 
   rm -f "$STATE_FILE"
-  echo "PASS wave1-runtime down: tore down run-owned processes and $COMPOSE_PROJECT only"
+  echo "PASS wave1-runtime down: tore down run-owned processes and $compose_project only"
 }
 
 case "$ACTION" in
