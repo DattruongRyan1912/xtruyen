@@ -28,8 +28,10 @@ function findChrome() {
 }
 
 class CDPClient {
-  constructor(wsUrl) {
+  constructor(wsUrl, targetId = null) {
     this.wsUrl = wsUrl;
+    this.targetId = targetId;
+    this.sessionId = null;
     this.nextId = 1;
     this.pending = new Map();
     this.ws = null;
@@ -43,6 +45,12 @@ class CDPClient {
     });
     this.ws.addEventListener("message", (event) => {
       const msg = JSON.parse(event.data);
+      if (msg.method === "Target.detachedFromTarget" && msg.params?.sessionId === this.sessionId) {
+        this.sessionId = null;
+      } else if (msg.method === "Target.attachedToTarget" && msg.params?.targetInfo?.type === "page") {
+        this.targetId = msg.params.targetInfo.targetId;
+        this.sessionId = msg.params.sessionId;
+      }
       if (msg.id && this.pending.has(msg.id)) {
         const entry = this.pending.get(msg.id);
         this.pending.delete(msg.id);
@@ -60,9 +68,14 @@ class CDPClient {
     };
     this.ws.addEventListener("close", (ev) => rejectAll(`CDP WebSocket closed (code=${ev?.code} reason=${ev?.reason || ""})`));
     this.ws.addEventListener("error", (ev) => rejectAll(`CDP WebSocket errored (${ev?.message || ev?.error?.message || "unknown"})`));
+
+    if (this.targetId) {
+      const attached = await this.send("Target.attachToTarget", { targetId: this.targetId, flatten: true }, { browser: true });
+      this.sessionId = attached.sessionId;
+    }
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, opts = {}) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error(`CDP WebSocket not open for ${method}`));
     }
@@ -75,7 +88,11 @@ class CDPClient {
         }
       }, 20000);
       this.pending.set(id, { resolve, reject, timer });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      const payload = { id, method, params };
+      if (!opts.browser && this.sessionId) {
+        payload.sessionId = this.sessionId;
+      }
+      this.ws.send(JSON.stringify(payload));
     });
   }
 
@@ -165,10 +182,10 @@ async function launchBrowser({ extraArgs = [] } = {}) {
   const targetRes = await fetch(wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*/, "/json/list"));
   const targets = await targetRes.json();
   const target = targets.find((t) => t.type === "page");
-  if (!target?.webSocketDebuggerUrl) {
+  if (!target?.id) {
     throw new Error(`No page target found in Chrome (stderr=${stderrBuf})`);
   }
-  const client = new CDPClient(target.webSocketDebuggerUrl);
+  const client = new CDPClient(wsUrl, target.id);
   await client.connect();
   await client.send("Page.enable");
   await client.send("Runtime.enable");
