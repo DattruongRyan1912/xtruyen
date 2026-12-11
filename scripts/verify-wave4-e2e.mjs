@@ -519,23 +519,25 @@ async function main() {
       mobile: false,
     });
 
+    let currentRoute = "init";
     const pageErrors = [];
     cdp.ws.addEventListener("message", (ev) => {
       const m = JSON.parse(String(ev.data));
       if (m.method === "Runtime.exceptionThrown") {
-        pageErrors.push(JSON.stringify(m.params.exceptionDetails));
+        pageErrors.push(`${currentRoute}: ${JSON.stringify(m.params.exceptionDetails)}`);
       } else if (m.method === "Runtime.consoleAPICalled" && m.params?.type === "error") {
         const msgText = (m.params.args || []).map((a) => a.value || a.description || "").join(" ");
         if (!/409|VERSION_CONFLICT|403/i.test(msgText)) {
-          pageErrors.push(`console.error: ${msgText}`);
+          pageErrors.push(`${currentRoute} console.error: ${msgText}`);
         }
       }
     });
 
     const gotoAndReady = async (url, checkExpr) => {
+      currentRoute = url;
       await cdp.send("Page.navigate", { url });
-      await waitFor(() => cdp.eval(`Boolean(${checkExpr})`), `ready for ${url}`);
-      await wait(300);
+      await waitFor(() => cdp.eval(`document.readyState === 'complete' && Boolean(${checkExpr})`), `ready for ${url}`);
+      await wait(350);
     };
 
     // =========================================================================
@@ -594,13 +596,19 @@ async function main() {
     );
 
     await cdp.eval(`(() => {
-      const btn = Array.from(document.querySelectorAll('main button')).find(b => /nhập bản nháp|commit|lưu nháp/i.test(b.textContent || ''));
+      const btn = Array.from(document.querySelectorAll('main button')).find(b => /xác nhận nhập vào bản nháp|nhập bản nháp|commit/i.test(b.textContent || ''));
       if (!btn) throw new Error('Commit draft button not found on /admin/import');
       btn.click();
     })()`);
 
     await waitFor(
-      () => cdp.eval(`document.body.innerText.includes('committed') || document.body.innerText.includes('Đã nhập') || Boolean(document.querySelector('.toast-item'))`),
+      () => cdp.eval(`Boolean(document.querySelector('[role="dialog"] button[type="submit"]'))`),
+      "AdminDialog for import commit"
+    );
+    await cdp.eval(`document.querySelector('[role="dialog"] button[type="submit"]').click()`);
+
+    await waitFor(
+      () => cdp.eval(`!document.querySelector('[role="dialog"]') && (document.body.innerText.includes('Đã nhập') || document.body.innerText.includes('Đã ghi') || document.body.innerText.includes('committed'))`),
       "import batch committed"
     );
 
@@ -622,10 +630,10 @@ async function main() {
     console.log("7. Testing /admin/translations, 409 VERSION_CONFLICT, AGY sync CLI & approval...");
     await gotoAndReady(
       `${ADMIN_BASE}/admin/translations`,
-      `document.body.innerText.includes('Dịch thuật') || document.body.innerText.includes(${JSON.stringify(importedSlug)})`
+      `document.body.innerText.includes('Biên tập song ngữ') || document.body.innerText.includes(${JSON.stringify(importedSlug)})`
     );
 
-    // Test 409 VERSION_CONFLICT via stale expectedVersion
+    // Test 409 VERSION_CONFLICT via stale expectedVersion (initial row starts at expectedVersion 0 -> v1)
     const conflictStatus = await cdp.eval(`(async () => {
       const csrfRes = await fetch('/v1/auth/csrf', { credentials: 'include' });
       const { data: { csrfToken } } = await csrfRes.json();
@@ -633,13 +641,13 @@ async function main() {
         method: 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-        body: JSON.stringify({ language: 'th', translatedTitle: 'บทที่ 1 ฉบับร่าง', translatedText: 'ข้อความทดสอบฉบับร่าง', expectedVersion: 1 })
+        body: JSON.stringify({ language: 'th', translatedTitle: 'บทที่ 1 ฉบับร่าง', translatedText: 'ข้อความทดสอบฉบับร่าง', translatorSource: 'manual', status: 'draft', expectedVersion: 0 })
       });
       const staleEdit = await fetch('/v1/admin/translations/${importedSlug}/chuong-1', {
         method: 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-        body: JSON.stringify({ language: 'th', translatedTitle: 'บทที่ 1 ชนเวอร์ชัน', translatedText: 'ข้อความทับเวอร์ชันเก่า', expectedVersion: 1 })
+        body: JSON.stringify({ language: 'th', translatedTitle: 'บทที่ 1 ชนเวอร์ชัน', translatedText: 'ข้อความทับเวอร์ชันเก่า', translatorSource: 'manual', status: 'draft', expectedVersion: 0 })
       });
       return { firstStatus: firstEdit.status, staleStatus: staleEdit.status, staleBody: await staleEdit.json() };
     })()`);
@@ -699,9 +707,31 @@ async function main() {
     const pushOut = JSON.parse(pushRes.stdout.trim());
     assert.ok(pushOut.accepted.length >= 1, `Expected accepted translation items from push: ${pushRes.stdout}`);
 
-    // Approve translation via AdminDialog [role="dialog"]
+    // Switch language filter to 'th', open chuong-2 editor, and approve via AdminDialog [role="dialog"]
     await cdp.send("Page.reload", { ignoreCache: true });
-    await waitFor(() => cdp.eval(`document.body.innerText.includes(${JSON.stringify(importedSlug)})`), "translations reloaded");
+    await waitFor(() => cdp.eval(`document.querySelectorAll('main select').length > 0`), "translations filter controls");
+    await cdp.eval(`(() => {
+      const langSelect = Array.from(document.querySelectorAll('main select')).find((sel) =>
+        Array.from(sel.options).some((opt) => opt.value === 'th')
+      );
+      if (!langSelect) throw new Error('Language filter select not found on /admin/translations');
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+      setter.call(langSelect, 'th');
+      langSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(() => cdp.eval(`document.body.innerText.includes('chuong-2')`), "chuong-2 translation row visible");
+    await cdp.eval(`(() => {
+      const rows = Array.from(document.querySelectorAll('tbody tr'));
+      const targetRow = rows.find((tr) => (tr.textContent || '').includes('chuong-2'));
+      if (!targetRow) throw new Error('Row for chuong-2 not found');
+      const openBtn = targetRow.querySelector('button');
+      if (!openBtn) throw new Error('Edit button for chuong-2 not found');
+      openBtn.click();
+    })()`);
+    await waitFor(
+      () => cdp.eval(`Array.from(document.querySelectorAll('button')).some(b => /phê duyệt bản dịch/i.test(b.textContent || ''))`),
+      "Phê duyệt bản dịch button in editor"
+    );
     await cdp.eval(`(() => {
       const btn = Array.from(document.querySelectorAll('button')).find(b => /phê duyệt bản dịch/i.test(b.textContent || ''));
       if (!btn) throw new Error('Phê duyệt bản dịch button not found');
@@ -713,7 +743,7 @@ async function main() {
     );
     await cdp.eval(`document.querySelector('[role="dialog"] button[type="submit"]').click()`);
     await waitFor(
-      () => cdp.eval(`!document.querySelector('[role="dialog"]') && /approved|đã duyệt/i.test(document.body.innerText)`),
+      () => cdp.eval(`!document.querySelector('[role="dialog"]') && /approved|đã phê duyệt|đã duyệt/i.test(document.body.innerText)`),
       "translation approved in UI"
     );
 
@@ -750,7 +780,7 @@ async function main() {
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
         body: JSON.stringify({
           storySlug: ${JSON.stringify(targetStorySlug)},
-          chapterSlug: ${JSON.stringify(targetChapterSlug)},
+          chapterSlugs: [${JSON.stringify(targetChapterSlug)}],
           provider: 'synthetic',
           voice: 'th-TH-PremwadeeNeural',
           format: 'wav'
@@ -759,7 +789,7 @@ async function main() {
       return { status: res.status, body: await res.json() };
     })()`);
     assert.equal(ttsEnqueue.status, 201, `Enqueue TTS job failed: ${JSON.stringify(ttsEnqueue)}`);
-    const jobId = ttsEnqueue.body?.data?.id;
+    const jobId = ttsEnqueue.body?.data?.jobs?.[0]?.id || ttsEnqueue.body?.data?.id;
     assert.ok(jobId, "TTS job id missing");
 
     // Wait for real Go Worker to pick up & finish TTS job -> ready
@@ -892,7 +922,7 @@ async function main() {
         document.documentElement.setAttribute('data-theme', 'light');
         document.documentElement.style.colorScheme = 'light';
       })()`);
-      await wait(120);
+      await wait(500);
       await checkAxeAndOverflow(cdp, `Web ${entry.path} Light Desktop 1440`, axeCode);
       await shot(cdp, `web-${String(i + 1).padStart(2, "0")}-desktop-light.png`);
 

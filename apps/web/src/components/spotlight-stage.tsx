@@ -149,9 +149,12 @@ export function SpotlightStage({
           >
             <span className="spotlight-book-spine-3d" aria-hidden="true" />
             <span className="spotlight-book-pages-3d" aria-hidden="true" />
-            <Link href={routes.story(activeStory.slug)} aria-label={`เปิดอ่าน ${activeStory.title}`}>
-              <BookCover story={activeStory} size="large" priority={true} disableTilt={true} />
-            </Link>
+            <BookCover story={activeStory} size="large" priority={true} disableTilt={true} />
+            <Link
+              href={routes.story(activeStory.slug)}
+              className="cover-link-overlay"
+              aria-label={`เปิดอ่าน ${activeStory.title}`}
+            />
             <span className="spotlight-book-sheen" aria-hidden="true" />
           </div>
         </div>
@@ -261,13 +264,14 @@ export function SpotlightStage({
                 className={`spotlight-card spotlight-pick-card${isSelected ? " is-active" : ""}`}
                 key={story.id}
               >
-                <Link
-                  href={routes.story(story.slug)}
-                  className="spotlight-pick-cover"
-                  aria-label={`เปิดอ่าน ${story.title}`}
-                >
+                <div className="spotlight-pick-cover" style={{ position: "relative" }}>
                   <BookCover story={story} size="compact" />
-                </Link>
+                  <Link
+                    href={routes.story(story.slug)}
+                    className="cover-link-overlay"
+                    aria-label={`เปิดอ่าน ${story.title}`}
+                  />
+                </div>
                 <div className="spotlight-pick-body">
                   <div className="spotlight-pick-top">
                     <span className="spotlight-pick-rank">#{idx + 2} แนะนำ</span>

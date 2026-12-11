@@ -56,7 +56,7 @@ export default function AdminTranslationsPage() {
   const translatedContentId = useId();
 
   const [storySlugFilter, setStorySlugFilter] = useState("");
-  const [languageFilter, setLanguageFilter] = useState("vi");
+  const [languageFilter, setLanguageFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [search, setSearch] = useState("");
@@ -293,8 +293,10 @@ node scripts/agy-translate-sync.mjs push --story <story-slug>`}
               setPage(1);
             }}
           >
-            <option value="vi">Tiếng Việt (vi)</option>
             <option value="">Tất cả ngôn ngữ</option>
+            <option value="th">Tiếng Thái (th)</option>
+            <option value="vi">Tiếng Việt (vi)</option>
+            <option value="en">Tiếng Anh (en)</option>
           </select>
         </div>
 

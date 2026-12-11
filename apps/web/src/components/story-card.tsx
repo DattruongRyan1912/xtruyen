@@ -24,9 +24,12 @@ export function StoryCard({ story }: { story: StorySummary }) {
   return (
     <article className="story-card">
       <div className="story-card-cover-wrap">
-        <Link href={routes.story(story.slug)} aria-label={`เปิดอ่าน ${story.title}`}>
-          <BookCover story={story} size="card" />
-        </Link>
+        <BookCover story={story} size="card" />
+        <Link
+          href={routes.story(story.slug)}
+          className="cover-link-overlay"
+          aria-label={`เปิดอ่าน ${story.title}`}
+        />
         <div className="silk-bookmark" aria-hidden="true">
           <span>{story.totalChapters.toLocaleString("th-TH")} ตอน</span>
           <span>★ {story.rating.toFixed(1)}</span>
@@ -81,9 +84,12 @@ export function FeaturedStoryGrid({ stories }: { stories: StorySummary[] }) {
         return (
           <article className="portal-featured-card" key={story.id}>
             <div className="portal-featured-cover-wrapper">
-              <Link href={routes.story(story.slug)} aria-label={`เปิดอ่าน ${story.title}`}>
-                <BookCover story={story} size="card" />
-              </Link>
+              <BookCover story={story} size="card" />
+              <Link
+                href={routes.story(story.slug)}
+                className="cover-link-overlay"
+                aria-label={`เปิดอ่าน ${story.title}`}
+              />
               <span className={`portal-rank-badge rank-${rank}`} aria-label={`อันดับ ${rank}`}>
                 {`TOP ${rank}`}
               </span>

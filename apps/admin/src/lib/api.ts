@@ -17,6 +17,7 @@ import type {
   AdminFeedbackItem,
   AdminFeedbackList,
   AdminFeedbackUpdateInput,
+  AdminImportBatch,
   AdminImportBatchDetail,
   AdminImportBatchList,
   AdminImportCommitResult,
@@ -711,6 +712,152 @@ export async function publishDueChapters(): Promise<AdminPublishDueResult> {
   });
 }
 
+type AnyRecord = Record<string, unknown>;
+
+function normalizeImportChapter(raw: AnyRecord) {
+  const status = String(raw.status ?? "ready");
+  const conflictReason =
+    typeof raw.conflictReason === "string"
+      ? raw.conflictReason
+      : typeof raw.reason === "string"
+        ? raw.reason
+        : undefined;
+  return {
+    number: Number(raw.number ?? raw.chapterNumber ?? 0),
+    slug: String(raw.slug ?? raw.chapterSlug ?? ""),
+    title: String(raw.title ?? ""),
+    wordCount: Number(raw.wordCount ?? 0),
+    checksumSha256:
+      typeof raw.checksumSha256 === "string" ? raw.checksumSha256 : undefined,
+    status,
+    reason: typeof raw.reason === "string" ? raw.reason : conflictReason,
+    conflictReason,
+  };
+}
+
+function normalizeImportBatch(raw: AnyRecord): AdminImportBatch {
+  const totalChapters = Number(raw.totalChapters ?? raw.totalItems ?? 0);
+  const conflictCount = Number(raw.conflictCount ?? 0);
+  const readyCount =
+    typeof raw.readyCount === "number"
+      ? raw.readyCount
+      : Math.max(0, totalChapters - conflictCount);
+  return {
+    id: String(raw.id ?? ""),
+    fileName: String(raw.fileName ?? raw.originalFilename ?? ""),
+    fileFormat: String(raw.fileFormat ?? raw.sourceFormat ?? ""),
+    fileSizeBytes:
+      typeof (raw.fileSizeBytes ?? raw.byteSize) === "number"
+        ? Number(raw.fileSizeBytes ?? raw.byteSize)
+        : undefined,
+    sha256: String(raw.sha256 ?? raw.checksumSha256 ?? ""),
+    storySlug: String(raw.storySlug ?? ""),
+    storyTitle: String(raw.storyTitle ?? ""),
+    authorName:
+      typeof raw.authorName === "string" ? raw.authorName : undefined,
+    status: String(raw.status ?? "previewed"),
+    commitMode:
+      typeof raw.commitMode === "string" ? raw.commitMode : undefined,
+    totalChapters,
+    readyCount,
+    conflictCount,
+    importedCount:
+      typeof (raw.importedCount ?? raw.importedChapters) === "number"
+        ? Number(raw.importedCount ?? raw.importedChapters)
+        : undefined,
+    skippedCount:
+      typeof (raw.skippedCount ?? raw.skippedChapters) === "number"
+        ? Number(raw.skippedCount ?? raw.skippedChapters)
+        : undefined,
+    createdByEmail:
+      typeof raw.createdByEmail === "string" ? raw.createdByEmail : undefined,
+    createdAt: String(raw.createdAt ?? ""),
+    committedAt:
+      typeof raw.committedAt === "string" ? raw.committedAt : null,
+  };
+}
+
+function normalizeImportBatchDetail(raw: AnyRecord): AdminImportBatchDetail {
+  const batchRaw =
+    raw.batch && typeof raw.batch === "object" ? (raw.batch as AnyRecord) : raw;
+  const itemsRaw = Array.isArray(raw.chapters)
+    ? raw.chapters
+    : Array.isArray(raw.items)
+      ? raw.items
+      : [];
+  const chapters = itemsRaw
+    .filter((it): it is AnyRecord => Boolean(it && typeof it === "object"))
+    .map(normalizeImportChapter);
+  const base = normalizeImportBatch(batchRaw);
+  const conflictCount =
+    chapters.length > 0 && typeof batchRaw.conflictCount !== "number"
+      ? chapters.filter((c) => c.status === "conflict").length
+      : base.conflictCount;
+  const readyCount =
+    typeof batchRaw.readyCount === "number"
+      ? batchRaw.readyCount
+      : chapters.length > 0
+        ? chapters.filter((c) => c.status === "ready").length
+        : Math.max(0, base.totalChapters - conflictCount);
+  return {
+    ...base,
+    conflictCount,
+    readyCount,
+    chapters,
+  };
+}
+
+function normalizeTranslationDetail(raw: AnyRecord): AdminTranslationDetail {
+  return {
+    ...(raw as unknown as AdminTranslationDetail),
+    id: raw.id !== undefined ? String(raw.id) : undefined,
+    sourceContent: String(raw.sourceContent ?? raw.sourceText ?? ""),
+    translatedContent: String(
+      raw.translatedContent ?? raw.translatedText ?? ""
+    ),
+  };
+}
+
+function normalizeTTSJob(raw: AnyRecord): AdminTTSJob {
+  return {
+    ...(raw as unknown as AdminTTSJob),
+    id: String(raw.id ?? ""),
+  };
+}
+
+function normalizePermissionsMatrix(raw: AnyRecord): AdminPermissionsMatrix {
+  const roles = Array.isArray(raw.roles)
+    ? raw.roles.map((r) => String(r))
+    : [];
+  const capabilities = Array.isArray(raw.capabilities)
+    ? raw.capabilities
+        .filter((c): c is AnyRecord => Boolean(c && typeof c === "object"))
+        .map((cap) => {
+          const allowed = Array.isArray(cap.allowedRoles)
+            ? cap.allowedRoles.map((r) => String(r))
+            : [];
+          const roleMap: Record<string, boolean> =
+            cap.roles && typeof cap.roles === "object"
+              ? (cap.roles as Record<string, boolean>)
+              : Object.fromEntries(roles.map((role) => [role, allowed.includes(role)]));
+          return {
+            key: String(cap.key ?? ""),
+            label: String(cap.label ?? ""),
+            description:
+              typeof cap.description === "string" ? cap.description : undefined,
+            category: String(cap.category ?? cap.group ?? "Hệ thống"),
+            roles: roleMap,
+          };
+        })
+    : [];
+  return {
+    roles,
+    capabilities,
+    updatedAt:
+      typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
+  };
+}
+
 // Wave 4: Import Pipeline
 export async function getImportBatches(
   params: {
@@ -728,33 +875,53 @@ export async function getImportBatches(
   if (params.page) query.set("page", String(params.page));
   if (params.limit) query.set("limit", String(params.limit));
   const qStr = query.toString();
-  return request<AdminImportBatchList>(`/v1/admin/import/batches${qStr ? `?${qStr}` : ""}`);
+  const raw = await request<AnyRecord>(`/v1/admin/import/batches${qStr ? `?${qStr}` : ""}`);
+  const itemsRaw = Array.isArray(raw.items) ? raw.items : [];
+  return {
+    items: itemsRaw
+      .filter((it): it is AnyRecord => Boolean(it && typeof it === "object"))
+      .map(normalizeImportBatch),
+    total: Number(raw.total ?? 0),
+    page: Number(raw.page ?? 1),
+    limit: Number(raw.limit ?? 15),
+    totalPages: Number(raw.totalPages ?? 1),
+  };
 }
 
 export async function getImportBatchDetail(id: string | number): Promise<AdminImportBatchDetail> {
-  return request<AdminImportBatchDetail>(
+  const raw = await request<AnyRecord>(
     `/v1/admin/import/batches/${encodeURIComponent(String(id))}`
   );
+  return normalizeImportBatchDetail(raw);
 }
 
 export async function previewImportBatch(formData: FormData): Promise<AdminImportBatchDetail> {
-  return csrfRequest<AdminImportBatchDetail>("/v1/admin/import/preview", {
+  const raw = await csrfRequest<AnyRecord>("/v1/admin/import/preview", {
     method: "POST",
     body: formData,
   });
+  return normalizeImportBatchDetail(raw);
 }
 
 export async function commitImportBatch(
   id: string | number,
   mode: ImportCommitMode = "fail_on_conflict"
 ): Promise<AdminImportCommitResult> {
-  return csrfRequest<AdminImportCommitResult>(
+  const raw = await csrfRequest<AnyRecord>(
     `/v1/admin/import/batches/${encodeURIComponent(String(id))}/commit`,
     {
       method: "POST",
       body: JSON.stringify({ mode }),
     }
   );
+  const batchRaw =
+    raw.batch && typeof raw.batch === "object" ? (raw.batch as AnyRecord) : raw;
+  return {
+    batch: normalizeImportBatch(batchRaw),
+    importedCount: Number(raw.importedCount ?? raw.importedChapters ?? 0),
+    skippedCount: Number(raw.skippedCount ?? raw.skippedChapters ?? 0),
+    storySlug: typeof raw.storySlug === "string" ? raw.storySlug : undefined,
+  };
 }
 
 // Wave 4: Bilingual Translations & Local AGY Sync
@@ -789,11 +956,12 @@ export async function getAdminTranslationDetail(
   const query = new URLSearchParams();
   if (language) query.set("language", language);
   const qStr = query.toString();
-  return request<AdminTranslationDetail>(
+  const raw = await request<AnyRecord>(
     `/v1/admin/translations/${encodeURIComponent(storySlug)}/${encodeURIComponent(chapterSlug)}${
       qStr ? `?${qStr}` : ""
     }`
   );
+  return normalizeTranslationDetail(raw);
 }
 
 export async function saveAdminTranslation(
@@ -801,13 +969,17 @@ export async function saveAdminTranslation(
   chapterSlug: string,
   input: AdminTranslationSaveInput
 ): Promise<AdminTranslationDetail> {
-  return csrfRequest<AdminTranslationDetail>(
+  const raw = await csrfRequest<AnyRecord>(
     `/v1/admin/translations/${encodeURIComponent(storySlug)}/${encodeURIComponent(chapterSlug)}`,
     {
       method: "PUT",
-      body: JSON.stringify(input),
+      body: JSON.stringify({
+        ...input,
+        translatedText: input.translatedContent,
+      }),
     }
   );
+  return normalizeTranslationDetail(raw);
 }
 
 export async function approveAdminTranslation(
@@ -815,7 +987,7 @@ export async function approveAdminTranslation(
   chapterSlug: string,
   input: AdminTranslationApproveInput
 ): Promise<AdminTranslationDetail> {
-  return csrfRequest<AdminTranslationDetail>(
+  const raw = await csrfRequest<AnyRecord>(
     `/v1/admin/translations/${encodeURIComponent(storySlug)}/${encodeURIComponent(
       chapterSlug
     )}/approve`,
@@ -824,6 +996,7 @@ export async function approveAdminTranslation(
       body: JSON.stringify(input),
     }
   );
+  return normalizeTranslationDetail(raw);
 }
 
 // Wave 4: TTS Queue & Local TTS Push
@@ -845,28 +1018,47 @@ export async function getTTSJobs(
   if (params.page) query.set("page", String(params.page));
   if (params.limit) query.set("limit", String(params.limit));
   const qStr = query.toString();
-  return request<AdminTTSJobList>(`/v1/admin/tts/jobs${qStr ? `?${qStr}` : ""}`);
+  const raw = await request<AnyRecord>(`/v1/admin/tts/jobs${qStr ? `?${qStr}` : ""}`);
+  const itemsRaw = Array.isArray(raw.items) ? raw.items : [];
+  return {
+    items: itemsRaw
+      .filter((it): it is AnyRecord => Boolean(it && typeof it === "object"))
+      .map(normalizeTTSJob),
+    total: Number(raw.total ?? 0),
+    page: Number(raw.page ?? 1),
+    limit: Number(raw.limit ?? 20),
+    totalPages: Number(raw.totalPages ?? 1),
+  };
 }
 
 export async function enqueueTTSJobs(input: AdminTTSEnqueueInput): Promise<AdminTTSEnqueueResult> {
-  return csrfRequest<AdminTTSEnqueueResult>("/v1/admin/tts/jobs", {
+  const raw = await csrfRequest<AnyRecord>("/v1/admin/tts/jobs", {
     method: "POST",
     body: JSON.stringify(input),
   });
+  const jobsRaw = Array.isArray(raw.jobs) ? raw.jobs : [];
+  return {
+    jobs: jobsRaw
+      .filter((it): it is AnyRecord => Boolean(it && typeof it === "object"))
+      .map(normalizeTTSJob),
+    enqueuedCount: Number(raw.enqueuedCount ?? 0),
+  };
 }
 
 export async function retryTTSJob(id: string | number): Promise<AdminTTSJob> {
-  return csrfRequest<AdminTTSJob>(
+  const raw = await csrfRequest<AnyRecord>(
     `/v1/admin/tts/jobs/${encodeURIComponent(String(id))}/retry`,
     { method: "POST" }
   );
+  return normalizeTTSJob(raw);
 }
 
 export async function cancelTTSJob(id: string | number): Promise<AdminTTSJob> {
-  return csrfRequest<AdminTTSJob>(
+  const raw = await csrfRequest<AnyRecord>(
     `/v1/admin/tts/jobs/${encodeURIComponent(String(id))}/cancel`,
     { method: "POST" }
   );
+  return normalizeTTSJob(raw);
 }
 
 export async function pushLocalTTSAudio(formData: FormData): Promise<AdminAudioTrack> {
@@ -878,5 +1070,6 @@ export async function pushLocalTTSAudio(formData: FormData): Promise<AdminAudioT
 
 // Wave 4: Read-only RBAC Permissions Matrix
 export async function getPermissionsMatrix(): Promise<AdminPermissionsMatrix> {
-  return request<AdminPermissionsMatrix>("/v1/admin/permissions/matrix");
+  const raw = await request<AnyRecord>("/v1/admin/permissions/matrix");
+  return normalizePermissionsMatrix(raw);
 }

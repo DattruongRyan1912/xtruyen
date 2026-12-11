@@ -2416,6 +2416,18 @@ main { min-height: calc(100vh - 8rem); }
   border-radius: var(--radius-sm);
 }
 
+.cover-link-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+}
+
+.cover-link-overlay:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .silk-bookmark {
   position: absolute;
   top: 0;

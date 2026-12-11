@@ -386,6 +386,105 @@ describe("NovellaThai Studio Wave 4 helpers, RBAC & API contract", () => {
     }
   });
 
+  it("Normalizes Go API Wave 4 JSON payloads (import batch+items, translation sourceText/translatedText, permissions allowedRoles)", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith("/v1/admin/import/batches/42")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              batch: {
+                id: 42,
+                sourceFormat: "txt",
+                originalFilename: "sample.txt",
+                byteSize: 512,
+                checksumSha256: "abc123",
+                status: "previewed",
+                storySlug: "demo",
+                storyTitle: "Demo",
+                totalItems: 2,
+                conflictCount: 0,
+                createdAt: "2026-12-11T00:00:00Z",
+              },
+              items: [
+                {
+                  chapterNumber: 1,
+                  chapterSlug: "chuong-1",
+                  title: "Chương 1",
+                  wordCount: 120,
+                  status: "ready",
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (urlStr.includes("/v1/admin/translations/demo/chuong-1")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: 7,
+              storySlug: "demo",
+              chapterSlug: "chuong-1",
+              chapterNumber: 1,
+              language: "th",
+              sourceTitle: "Chương 1",
+              sourceText: "Nội dung gốc",
+              translatedTitle: "บทที่ 1",
+              translatedText: "เนื้อหาแปล",
+              translatorSource: "agy_cli",
+              status: "needs_review",
+              version: 2,
+              updatedAt: "2026-12-11T00:00:00Z",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: {
+            roles: ["reader", "editor", "admin"],
+            capabilities: [
+              {
+                key: "import.commit",
+                label: "Commit import",
+                group: "Pipeline",
+                allowedRoles: ["editor", "admin"],
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    try {
+      const detail = await api.getImportBatchDetail(42);
+      assert.equal(detail.id, "42");
+      assert.equal(detail.fileName, "sample.txt");
+      assert.equal(detail.fileFormat, "txt");
+      assert.equal(detail.sha256, "abc123");
+      assert.equal(detail.totalChapters, 2);
+      assert.equal(detail.readyCount, 1);
+      assert.equal(detail.chapters[0].slug, "chuong-1");
+      assert.equal(canCommitImportBatch(detail, "fail_on_conflict"), true);
+
+      const tr = await api.getAdminTranslationDetail("demo", "chuong-1", "th");
+      assert.equal(tr.sourceContent, "Nội dung gốc");
+      assert.equal(tr.translatedContent, "เนื้อหาแปล");
+
+      const matrix = await api.getPermissionsMatrix();
+      assert.equal(matrix.capabilities[0].category, "Pipeline");
+      assert.equal(matrix.capabilities[0].roles.editor, true);
+      assert.equal(matrix.capabilities[0].roles.reader, false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("Static scan confirms 0 native dialogs, 0 dark theme selectors, 0 external API key forms, and pure helpers", () => {
     const wave4Pages = [
       path.join(srcDir, "app/admin/import/page.tsx"),
