@@ -78,6 +78,8 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379/0
           HTTP_ADDR: :8080
           MIGRATIONS_DIR: ./migrations
+          COVERS_DIR: /tmp/ci-covers
+          AUDIO_DIR: /tmp/ci-audio
           CORS_ORIGIN: http://localhost:6300,http://localhost:6301
           SEED_SYNTHETIC: "true"
 
@@ -192,7 +194,7 @@ jobs:
             ls -1t /home/ryan/xtruyen-backups/pre-deploy-*.dump 2>/dev/null | tail -n +6 | xargs -r rm -f
           fi
 
-          sudo docker compose -f deploy/compose.yaml --env-file deploy/.env build --pull api web admin
+          sudo docker compose -f deploy/compose.yaml --env-file deploy/.env build --pull api web admin worker
           sudo docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --remove-orphans
 
           for i in $(seq 1 45); do
