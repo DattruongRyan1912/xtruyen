@@ -9,12 +9,13 @@ FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata python3 py3-pip \
     && pip install --break-system-packages --no-cache-dir edge-tts \
     && addgroup -S xtruyen && adduser -S -G xtruyen xtruyen \
-    && mkdir -p /app/data/audio && chown -R xtruyen:xtruyen /app/data
+    && mkdir -p /app/data/audio /app/data/covers && chown -R xtruyen:xtruyen /app/data
 WORKDIR /app
 COPY --from=build /out/api ./api
 COPY apps/api/migrations ./migrations
 ENV MIGRATIONS_DIR=/app/migrations \
     AUDIO_DIR=/app/data/audio \
+    COVERS_DIR=/app/data/covers \
     TTS_BIN=/usr/bin/edge-tts
 EXPOSE 6080
 USER xtruyen

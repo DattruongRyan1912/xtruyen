@@ -23,6 +23,26 @@ export function canPurgeCache(role?: string | null): boolean {
   return role === "super_admin" || role === "admin";
 }
 
+export function canManageTaxonomies(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin" || role === "editor";
+}
+
+export function canDeleteTaxonomy(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin";
+}
+
+export function canScheduleChapter(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin";
+}
+
+export function canManageAudio(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin" || role === "editor";
+}
+
+export function canDeleteAudio(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin";
+}
+
 export function sanitizeReturnTo(raw?: string | null, fallback = "/admin"): string {
   if (typeof raw !== "string") return fallback;
   const trimmed = raw;

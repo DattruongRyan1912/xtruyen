@@ -11,6 +11,7 @@ import {
 import { STUDIO_COPY } from "@/lib/copy.vi";
 import { canManageStories, canPublishOrDeleteStories } from "@/lib/permissions";
 import type { AdminStory, AdminStoryList } from "@/lib/types";
+import { isValidCoverUrl } from "@/lib/wave2-helpers";
 import { useAdminUser } from "@/components/auth-guard";
 import { AdminDialog } from "@/components/dialog";
 import { useToast } from "@/components/toast-region";
@@ -38,6 +39,7 @@ export default function AdminStoriesPage() {
 
   const [dialogState, setDialogState] = useState<StoryDialogState>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [brokenCoverIds, setBrokenCoverIds] = useState<Record<string, boolean>>({});
 
   const fetchStories = useCallback(async () => {
     if (!allowManage) {
@@ -227,7 +229,20 @@ export default function AdminStoriesPage() {
                     <tr key={story.id} className={isDeleted ? "is-deleted" : undefined}>
                       <td>
                         <div className="cover-thumb" aria-hidden="true">
-                          {story.title.slice(0, 1).toUpperCase()}
+                          {story.coverUrl &&
+                          isValidCoverUrl(story.coverUrl) &&
+                          !brokenCoverIds[story.id] ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={story.coverUrl}
+                              alt=""
+                              onError={() =>
+                                setBrokenCoverIds((prev) => ({ ...prev, [story.id]: true }))
+                              }
+                            />
+                          ) : (
+                            story.title.slice(0, 1).toUpperCase()
+                          )}
                         </div>
                       </td>
                       <td>

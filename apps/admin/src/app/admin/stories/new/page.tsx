@@ -3,22 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { createAdminStory, getAdminGenres } from "@/lib/api";
+import { createAdminStory, getAdminGenres, getAdminTags } from "@/lib/api";
 import { canManageStories, canPublishOrDeleteStories } from "@/lib/permissions";
 import type { AdminStoryInput, Taxonomy } from "@/lib/types";
+import { isValidCoverUrl, slugifyVietnamese } from "@/lib/wave2-helpers";
 import { useAdminUser } from "@/components/auth-guard";
+import { CoverUploader } from "@/components/cover-uploader";
 import { useToast } from "@/components/toast-region";
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[đĐ]/g, "d")
-    .replace(/[^a-z0-9\s-]/g, "")
-    .trim()
-    .replace(/\s+/g, "-");
-}
 
 export default function NewStoryPage() {
   const user = useAdminUser();
@@ -29,6 +20,7 @@ export default function NewStoryPage() {
   const allowPublish = canPublishOrDeleteStories(user.role);
 
   const [genresList, setGenresList] = useState<Taxonomy[]>([]);
+  const [tagsList, setTagsList] = useState<Taxonomy[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,6 +33,8 @@ export default function NewStoryPage() {
   const [coverUrl, setCoverUrl] = useState("");
   const [coverAlt, setCoverAlt] = useState("");
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [customTagsInput, setCustomTagsInput] = useState("");
   const [status, setStatus] = useState<"ongoing" | "completed" | "paused">("ongoing");
   const [visibility, setVisibility] = useState<"public" | "draft" | "hidden">(
     allowPublish ? "public" : "draft"
@@ -69,6 +63,9 @@ export default function NewStoryPage() {
           { id: "6", name: "Dị Năng", slug: "di-nang" },
         ]);
       });
+    getAdminTags()
+      .then((items) => setTagsList(items))
+      .catch(() => setTagsList([]));
   }, [allowManage]);
 
   if (!allowManage) {
@@ -86,7 +83,7 @@ export default function NewStoryPage() {
   const handleTitleChange = (value: string) => {
     setTitle(value);
     if (!slugManual) {
-      setSlug(slugify(value));
+      setSlug(slugifyVietnamese(value));
     }
   };
 
@@ -96,15 +93,34 @@ export default function NewStoryPage() {
     );
   };
 
+  const handleTagToggle = (tagSlug: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tagSlug) ? prev.filter((item) => item !== tagSlug) : [...prev, tagSlug]
+    );
+  };
+
+  const mergedTags = (): string[] => {
+    const extras = customTagsInput
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    return Array.from(new Set([...selectedTags, ...extras]));
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!title.trim()) {
       setError("Vui lòng nhập tên truyện.");
       return;
     }
-    const finalSlug = slug.trim() || slugify(title);
+    const finalSlug = slug.trim() || slugifyVietnamese(title);
     if (!finalSlug) {
       setError("Vui lòng nhập slug định danh truyện.");
+      return;
+    }
+    const trimmedCoverUrl = coverUrl.trim();
+    if (trimmedCoverUrl && !isValidCoverUrl(trimmedCoverUrl)) {
+      setError("Đường dẫn ảnh bìa không hợp lệ (chỉ chấp nhận /v1/media/covers/... hoặc http(s)://).");
       return;
     }
 
@@ -113,15 +129,17 @@ export default function NewStoryPage() {
     try {
       setSaving(true);
       setError(null);
+      const tags = mergedTags();
       const payload: AdminStoryInput = {
         title: title.trim(),
         slug: finalSlug,
         alternativeTitle: alternativeTitle.trim(),
         authorName: authorName.trim() || "Khuyết danh",
         description: description.trim(),
-        coverUrl: coverUrl.trim(),
+        coverUrl: trimmedCoverUrl,
         coverAlt: coverAlt.trim() || title.trim(),
         genres: selectedGenres,
+        tags,
         status,
         visibility: effectiveVisibility,
         featured,
@@ -208,7 +226,7 @@ export default function NewStoryPage() {
             />
           </div>
 
-          <div className="field">
+          <div className="field form-full">
             <label htmlFor="authorName" className="field-label">
               Tác giả
             </label>
@@ -222,33 +240,13 @@ export default function NewStoryPage() {
             />
           </div>
 
-          <div className="field">
-            <label htmlFor="coverUrl" className="field-label">
-              Ảnh bìa URL
-            </label>
-            <input
-              id="coverUrl"
-              type="url"
-              className="input"
-              value={coverUrl}
-              onChange={(event) => setCoverUrl(event.target.value)}
-              placeholder="https://example.com/cover.jpg"
-            />
-          </div>
-
-          <div className="field form-full">
-            <label htmlFor="coverAlt" className="field-label">
-              Mô tả ảnh bìa (Alt text)
-            </label>
-            <input
-              id="coverAlt"
-              type="text"
-              className="input"
-              value={coverAlt}
-              onChange={(event) => setCoverAlt(event.target.value)}
-              placeholder="Mô tả ngắn cho ảnh bìa tác phẩm..."
-            />
-          </div>
+          <CoverUploader
+            coverUrl={coverUrl}
+            coverAlt={coverAlt}
+            onCoverUrlChange={setCoverUrl}
+            onCoverAltChange={setCoverAlt}
+            disabled={saving}
+          />
 
           <div className="field form-full">
             <label htmlFor="description" className="field-label">
@@ -277,6 +275,39 @@ export default function NewStoryPage() {
                   <span>{genre.name}</span>
                 </label>
               ))}
+            </div>
+          </div>
+
+          <div className="field form-full">
+            <span className="field-label">Thẻ nội dung (Tags)</span>
+            <div className="tag-picker">
+              {tagsList.length > 0 && (
+                <div className="genre-grid">
+                  {tagsList.map((tag) => (
+                    <label key={tag.id || tag.slug} className="checkbox-item">
+                      <input
+                        type="checkbox"
+                        checked={selectedTags.includes(tag.slug)}
+                        onChange={() => handleTagToggle(tag.slug)}
+                      />
+                      <span>{tag.name}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              <div>
+                <label htmlFor="customTagsInput" className="field-label">
+                  Thêm thẻ tuỳ chỉnh (phân tách bằng dấu phẩy)
+                </label>
+                <input
+                  id="customTagsInput"
+                  type="text"
+                  className="input"
+                  value={customTagsInput}
+                  onChange={(event) => setCustomTagsInput(event.target.value)}
+                  placeholder="Ví dụ: he-thong, xuyen-khong, audio"
+                />
+              </div>
             </div>
           </div>
 

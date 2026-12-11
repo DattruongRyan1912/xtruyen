@@ -41,9 +41,13 @@ services:
       DATABASE_URL: postgres://xtruyen:${POSTGRES_PASSWORD}@postgres:5432/xtruyen?sslmode=disable
       REDIS_URL: redis://redis:6379/0
       AUDIO_DIR: /app/data/audio
+      COVERS_DIR: /app/data/covers
       TTS_BIN: /usr/bin/edge-tts
+      TTS_FALLBACK_WAV: ${TTS_FALLBACK_WAV:-false}
+      WORKER_INTERNAL_TOKEN: ${WORKER_INTERNAL_TOKEN:-}
     volumes:
       - xtruyen-audio:/app/data/audio
+      - xtruyen-covers:/app/data/covers
     depends_on:
       postgres:
         condition: service_healthy
@@ -92,7 +96,23 @@ services:
     ports:
       - "127.0.0.1:18112:6301"
 
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.worker
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      API_INTERNAL_URL: http://api:6080
+      WORKER_INTERNAL_TOKEN: ${WORKER_INTERNAL_TOKEN:-}
+      WORKER_INTERVAL_SECONDS: ${WORKER_INTERVAL_SECONDS:-30}
+    depends_on:
+      - api
+
 volumes:
   xtruyen-postgres:
   xtruyen-redis:
   xtruyen-audio:
+  xtruyen-covers:

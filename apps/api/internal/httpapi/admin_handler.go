@@ -42,6 +42,7 @@ func slugify(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	var b strings.Builder
 	for _, r := range s {
+		r = foldVietnameseRune(r)
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
 			b.WriteRune(r)
 		} else if r == ' ' || r == '-' || r == '_' {
@@ -55,6 +56,27 @@ func slugify(s string) string {
 		res = "item-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
 	return res
+}
+
+func foldVietnameseRune(r rune) rune {
+	switch r {
+	case 'á', 'à', 'ả', 'ã', 'ạ', 'ă', 'ắ', 'ằ', 'ẳ', 'ẵ', 'ặ', 'â', 'ấ', 'ầ', 'ẩ', 'ẫ', 'ậ':
+		return 'a'
+	case 'é', 'è', 'ẻ', 'ẽ', 'ẹ', 'ê', 'ế', 'ề', 'ể', 'ễ', 'ệ':
+		return 'e'
+	case 'í', 'ì', 'ỉ', 'ĩ', 'ị':
+		return 'i'
+	case 'ó', 'ò', 'ỏ', 'õ', 'ọ', 'ô', 'ố', 'ồ', 'ổ', 'ỗ', 'ộ', 'ơ', 'ớ', 'ờ', 'ở', 'ỡ', 'ợ':
+		return 'o'
+	case 'ú', 'ù', 'ủ', 'ũ', 'ụ', 'ư', 'ứ', 'ừ', 'ử', 'ữ', 'ự':
+		return 'u'
+	case 'ý', 'ỳ', 'ỷ', 'ỹ', 'ỵ':
+		return 'y'
+	case 'đ':
+		return 'd'
+	default:
+		return r
+	}
 }
 
 func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request, requestID string, parts []string) {
@@ -98,6 +120,28 @@ func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request,
 			h.handleAdminAuthors(writer, request, requestID)
 			return
 		}
+
+	case "tags":
+		if len(parts) == 1 && request.Method == http.MethodGet {
+			h.handleAdminTags(writer, request, requestID)
+			return
+		}
+
+	case "taxonomies":
+		h.handleAdminTaxonomiesRoutes(writer, request, requestID, parts[1:], user)
+		return
+
+	case "media":
+		h.handleAdminMediaRoutes(writer, request, requestID, parts[1:], user)
+		return
+
+	case "scheduler":
+		h.handleAdminSchedulerRoutes(writer, request, requestID, parts[1:], user)
+		return
+
+	case "audio":
+		h.handleAdminAudioCollectionRoutes(writer, request, requestID, parts[1:], user)
+		return
 
 	case "cache":
 		if len(parts) == 2 && parts[1] == "purge" && request.Method == http.MethodPost {
@@ -279,9 +323,15 @@ func (h *Handler) handleAdminStoriesRoutes(writer http.ResponseWriter, request *
 			if strings.TrimSpace(payload.Slug) == "" {
 				payload.Slug = slugify(payload.Title)
 			}
+			coverURL, coverErr := validateCoverURL(payload.CoverURL)
+			if coverErr != nil {
+				writeError(writer, requestID, http.StatusBadRequest, "INVALID_COVER_URL", coverErr.Error(), nil)
+				return
+			}
+			payload.CoverURL = coverURL
 			result, err := h.admin.CreateAdminStory(request.Context(), payload.AdminStoryInput, userID)
 			if err != nil {
-				handleServiceError(writer, requestID, err)
+				handleAdminError(writer, requestID, err)
 				return
 			}
 			h.invalidateAll(request.Context())
@@ -332,9 +382,15 @@ func (h *Handler) handleAdminStoriesRoutes(writer http.ResponseWriter, request *
 				writeError(writer, requestID, http.StatusForbidden, "FORBIDDEN", "Editor cannot change story visibility to public or hidden", nil)
 				return
 			}
+			coverURL, coverErr := validateCoverURL(payload.CoverURL)
+			if coverErr != nil {
+				writeError(writer, requestID, http.StatusBadRequest, "INVALID_COVER_URL", coverErr.Error(), nil)
+				return
+			}
+			payload.CoverURL = coverURL
 			detail, err := h.admin.UpdateAdminStory(request.Context(), storySlug, payload, userID)
 			if err != nil {
-				handleServiceError(writer, requestID, err)
+				handleAdminError(writer, requestID, err)
 				return
 			}
 			h.invalidateStory(request.Context(), storySlug)
@@ -479,11 +535,28 @@ func (h *Handler) handleAdminStoriesRoutes(writer http.ResponseWriter, request *
 					writeError(writer, requestID, http.StatusForbidden, "FORBIDDEN", "Editor can only create chapters in draft visibility", nil)
 					return
 				}
+				if payload.ScheduledPublishAt != nil {
+					if !canDeleteContent(user.Role) {
+						writeError(writer, requestID, http.StatusForbidden, "FORBIDDEN", "Only administrators can schedule chapters", nil)
+						return
+					}
+					if payload.Visibility != "draft" {
+						writeError(writer, requestID, http.StatusBadRequest, "SCHEDULE_REQUIRES_DRAFT", "Scheduled publishing requires draft visibility", nil)
+						return
+					}
+					if !payload.ScheduledPublishAt.After(time.Now().UTC()) {
+						writeError(writer, requestID, http.StatusBadRequest, "INVALID_SCHEDULE_TIME", "scheduledPublishAt must be in the future", nil)
+						return
+					}
+					utcSched := payload.ScheduledPublishAt.UTC()
+					payload.ScheduledPublishAt = &utcSched
+				}
 				if strings.TrimSpace(payload.Slug) == "" {
 					payload.Slug = "chuong-" + strings.ReplaceAll(strconv.FormatFloat(payload.Number, 'f', -1, 64), ".", "-")
 				}
 				payload.WordCount = countWords(payload.Content)
 				if payload.Visibility == "public" {
+					payload.ScheduledPublishAt = nil
 					if payload.PublishedAt == nil || payload.PublishedAt.IsZero() {
 						now := time.Now().UTC()
 						payload.PublishedAt = &now
@@ -575,10 +648,41 @@ func (h *Handler) handleAdminStoriesRoutes(writer http.ResponseWriter, request *
 					writeError(writer, requestID, http.StatusForbidden, "FORBIDDEN", "Editor cannot change chapter visibility to public or hidden", nil)
 					return
 				}
+				if payload.ScheduledPublishAt != nil {
+					if !canDeleteContent(user.Role) {
+						writeError(writer, requestID, http.StatusForbidden, "FORBIDDEN", "Only administrators can schedule chapters", nil)
+						return
+					}
+					effectiveVis := payload.Visibility
+					if effectiveVis == "" {
+						existing, found, getErr := h.admin.GetAdminChapter(request.Context(), storySlug, chapterSlug)
+						if getErr != nil {
+							handleAdminError(writer, requestID, getErr)
+							return
+						}
+						if !found {
+							writeError(writer, requestID, http.StatusNotFound, "CHAPTER_NOT_FOUND", "Chapter not found", nil)
+							return
+						}
+						effectiveVis = existing.Visibility
+					}
+					if effectiveVis != "draft" {
+						writeError(writer, requestID, http.StatusBadRequest, "SCHEDULE_REQUIRES_DRAFT", "Scheduled publishing requires draft visibility", nil)
+						return
+					}
+					if !payload.ScheduledPublishAt.After(time.Now().UTC()) {
+						writeError(writer, requestID, http.StatusBadRequest, "INVALID_SCHEDULE_TIME", "scheduledPublishAt must be in the future", nil)
+						return
+					}
+					utcSched := payload.ScheduledPublishAt.UTC()
+					payload.ScheduledPublishAt = &utcSched
+				}
 				if payload.Content != "" {
 					payload.WordCount = countWords(payload.Content)
 				}
-				if payload.Visibility != "" && payload.Visibility != "public" {
+				if payload.Visibility == "public" {
+					payload.ScheduledPublishAt = nil
+				} else if payload.Visibility != "" {
 					payload.PublishedAt = nil
 				}
 				result, err := h.admin.UpdateAdminChapter(request.Context(), storySlug, chapterSlug, payload, userID)
@@ -604,6 +708,18 @@ func (h *Handler) handleAdminStoriesRoutes(writer http.ResponseWriter, request *
 				writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]bool{"deleted": true}})
 				return
 			}
+		}
+
+		// /stories/:slug/chapters/:chapterSlug/publish-now
+		if len(chapterParts) == 2 && chapterParts[1] == "publish-now" && request.Method == http.MethodPost {
+			h.handleAdminPublishChapterNow(writer, request, requestID, storySlug, chapterParts[0], user)
+			return
+		}
+
+		// /stories/:slug/chapters/:chapterSlug/audio...
+		if len(chapterParts) >= 2 && chapterParts[1] == "audio" {
+			h.handleAdminChapterAudioRoutes(writer, request, requestID, storySlug, chapterParts[0], chapterParts[2:], user)
+			return
 		}
 	}
 

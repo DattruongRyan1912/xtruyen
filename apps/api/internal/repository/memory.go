@@ -28,7 +28,35 @@ type Repository struct {
 	notifications     map[int64][]domain.Notification
 	hidden            map[string]bool
 	chapterVisibility map[string]string
+	chapterSchedules  map[string]*time.Time
+	genres            map[string]*memoryTaxonomyRecord
+	authors           map[string]*memoryTaxonomyRecord
+	tags              map[string]*memoryTaxonomyRecord
+	mediaAssets       map[string]domain.AdminMediaAssetInput
+	audioMeta         map[string]memoryAudioMeta
 	nextID            int64
+	nextTaxID         int64
+	nextMediaID       int64
+}
+
+type memoryTaxonomyRecord struct {
+	ID          string
+	Slug        string
+	Name        string
+	Description string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	DeletedAt   *time.Time
+}
+
+type memoryAudioMeta struct {
+	Voice      string
+	SourceType string
+	MimeType   string
+	ByteSize   int64
+	StorageKey string
+	Status     string
+	UpdatedAt  time.Time
 }
 
 type memorySession struct {
@@ -103,7 +131,31 @@ func NewMemory() *Repository {
 	for _, story := range stories {
 		bySlug[story.Slug] = story
 	}
-	return &Repository{stories: bySlug, users: map[int64]domain.User{}, byEmail: map[string]int64{}, sessions: map[string]memorySession{}, resets: map[string]memoryReset{}, progress: map[string]domain.Progress{}, bookmarks: map[string]bool{}, ratings: map[string]int{}, hidden: map[string]bool{}, chapterVisibility: map[string]string{}, preferences: map[int64]domain.Preferences{}, notifications: map[int64][]domain.Notification{}, nextID: 1}
+	repo := &Repository{
+		stories:           bySlug,
+		users:             map[int64]domain.User{},
+		byEmail:           map[string]int64{},
+		sessions:          map[string]memorySession{},
+		resets:            map[string]memoryReset{},
+		progress:          map[string]domain.Progress{},
+		bookmarks:         map[string]bool{},
+		ratings:           map[string]int{},
+		hidden:            map[string]bool{},
+		chapterVisibility: map[string]string{},
+		chapterSchedules:  map[string]*time.Time{},
+		preferences:       map[int64]domain.Preferences{},
+		notifications:     map[int64][]domain.Notification{},
+		genres:            map[string]*memoryTaxonomyRecord{},
+		authors:           map[string]*memoryTaxonomyRecord{},
+		tags:              map[string]*memoryTaxonomyRecord{},
+		mediaAssets:       map[string]domain.AdminMediaAssetInput{},
+		audioMeta:         map[string]memoryAudioMeta{},
+		nextID:            1,
+		nextTaxID:         1,
+		nextMediaID:       1,
+	}
+	repo.seedTaxonomiesLocked()
+	return repo
 }
 
 func makeStory(slug, title, description, status string, updatedAt time.Time, genres, tags []domain.Taxonomy, chapterTitles []string, hasAudio bool, rating float64, views int) domain.Story {
@@ -119,6 +171,7 @@ func makeStory(slug, title, description, status string, updatedAt time.Time, gen
 			Title:       chapterTitle,
 			Content:     content,
 			WordCount:   len([]rune(content)),
+			Visibility:  "public",
 			PublishedAt: updatedAt.Add(time.Duration(index) * time.Hour),
 		})
 	}
@@ -160,7 +213,7 @@ func (r *Repository) AllStories(_ context.Context) ([]domain.Story, error) {
 	defer r.mu.RUnlock()
 	items := make([]domain.Story, 0, len(r.stories))
 	for _, story := range r.stories {
-		if story.DeletedAt != nil {
+		if story.DeletedAt != nil || r.hidden[story.Slug] || (story.Visibility != "" && story.Visibility != "public") {
 			continue
 		}
 		items = append(items, r.visibleStory(story))
@@ -173,10 +226,10 @@ func (r *Repository) GetStory(_ context.Context, slug string) (domain.Story, boo
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	story, ok := r.stories[slug]
-	if r.hidden[slug] || story.DeletedAt != nil {
+	if !ok || r.hidden[slug] || story.DeletedAt != nil || (story.Visibility != "" && story.Visibility != "public") {
 		return domain.Story{}, false, nil
 	}
-	return r.visibleStory(story), ok, nil
+	return r.visibleStory(story), true, nil
 }
 
 func chapterKey(storySlug, chapterSlug string) string { return storySlug + "/" + chapterSlug }
@@ -185,7 +238,13 @@ func (r *Repository) visibleStory(story domain.Story) domain.Story {
 	chapters := make([]domain.Chapter, 0, len(story.Chapters))
 	visible := make(map[string]bool, len(story.Chapters))
 	for _, chapter := range story.Chapters {
+		if chapter.DeletedAt != nil {
+			continue
+		}
 		visibility := r.chapterVisibility[chapterKey(story.Slug, chapter.Slug)]
+		if visibility == "" {
+			visibility = chapter.Visibility
+		}
 		if visibility != "" && visibility != "public" {
 			continue
 		}
@@ -194,7 +253,9 @@ func (r *Repository) visibleStory(story domain.Story) domain.Story {
 	}
 	tracks := make([]domain.AudioTrack, 0, len(story.AudioTracks))
 	for _, track := range story.AudioTracks {
-		if track.ChapterSlug == "" || visible[track.ChapterSlug] {
+		if track.ChapterSlug != "" && visible[track.ChapterSlug] {
+			tracks = append(tracks, track)
+		} else if track.ChapterSlug == "" && len(visible) > 0 {
 			tracks = append(tracks, track)
 		}
 	}
@@ -213,7 +274,13 @@ func (r *Repository) ChapterBody(_ context.Context, storySlug, chapterSlug strin
 	}
 	for _, chapter := range story.Chapters {
 		if chapter.Slug == chapterSlug {
+			if chapter.DeletedAt != nil {
+				return "", fmt.Errorf("chapter not found")
+			}
 			visibility := r.chapterVisibility[chapterKey(storySlug, chapterSlug)]
+			if visibility == "" {
+				visibility = chapter.Visibility
+			}
 			if visibility != "" && visibility != "public" {
 				return "", fmt.Errorf("chapter not found")
 			}
@@ -664,20 +731,17 @@ func (r *Repository) ListAdminStories(_ context.Context, filter domain.AdminStor
 		if filter.Visibility != "deleted" && s.DeletedAt != nil {
 			continue
 		}
-		items = append(items, domain.AdminStorySummary{
-			Slug:          s.Slug,
-			Title:         s.Title,
-			Status:        s.Status,
-			Visibility:    s.Visibility,
-			TotalChapters: len(s.Chapters),
-			DeletedAt:     s.DeletedAt,
-		})
+		if filter.Visibility != "" && filter.Visibility != "deleted" && s.Visibility != filter.Visibility {
+			continue
+		}
+		items = append(items, r.syncStoryAdminFields(s))
 	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Slug < items[j].Slug })
 	return domain.AdminStoryList{
 		Items:      items,
 		Total:      len(items),
 		Page:       1,
-		Limit:      10,
+		Limit:      20,
 		TotalPages: 1,
 	}, nil
 }
@@ -690,39 +754,66 @@ func (r *Repository) GetAdminStory(_ context.Context, slug string) (domain.Admin
 		return domain.AdminStoryDetail{}, false, nil
 	}
 	return domain.AdminStoryDetail{
-		AdminStorySummary: domain.AdminStorySummary{
-			Slug:        s.Slug,
-			Title:       s.Title,
-			Description: s.Description,
-			Author:      s.Author.Name,
-			Status:      s.Status,
-			Visibility:  s.Visibility,
-			DeletedAt:   s.DeletedAt,
-		},
+		AdminStorySummary: r.syncStoryAdminFields(s),
 	}, true, nil
 }
 
 func (r *Repository) CreateAdminStory(_ context.Context, input domain.AdminStoryInput, _ *int64) (domain.AdminStoryDetail, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now := time.Now().UTC()
+	var author domain.Taxonomy
+	if strings.TrimSpace(input.AuthorName) != "" {
+		aSlug := slugify(input.AuthorName)
+		rec := r.upsertTaxonomyLocked("authors", aSlug, input.AuthorName, "", now)
+		if rec != nil {
+			author = domain.Taxonomy{ID: rec.ID, Slug: rec.Slug, Name: rec.Name}
+		}
+	}
+	genres := make([]domain.Taxonomy, 0, len(input.Genres))
+	for _, gSlug := range input.Genres {
+		gSlug = strings.TrimSpace(gSlug)
+		if gSlug == "" {
+			continue
+		}
+		rec := r.upsertTaxonomyLocked("genres", gSlug, gSlug, "", now)
+		if rec != nil {
+			genres = append(genres, domain.Taxonomy{ID: rec.ID, Slug: rec.Slug, Name: rec.Name})
+		}
+	}
+	tags := make([]domain.Taxonomy, 0, len(input.Tags))
+	for _, tSlug := range input.Tags {
+		tSlug = strings.TrimSpace(tSlug)
+		if tSlug == "" {
+			continue
+		}
+		rec := r.upsertTaxonomyLocked("tags", tSlug, tSlug, "", now)
+		if rec != nil {
+			tags = append(tags, domain.Taxonomy{ID: rec.ID, Slug: rec.Slug, Name: rec.Name})
+		}
+	}
 	s := domain.Story{
-		Slug:        input.Slug,
-		Title:       input.Title,
-		Description: input.Description,
-		Author:      domain.Taxonomy{Name: input.AuthorName},
-		Status:      input.Status,
-		Visibility:  input.Visibility,
+		ID:               "story-" + input.Slug,
+		Slug:             input.Slug,
+		Title:            input.Title,
+		AlternativeTitle: input.AlternativeTitle,
+		Description:      input.Description,
+		CoverURL:         input.CoverURL,
+		CoverAlt:         input.CoverAlt,
+		Author:           author,
+		Genres:           genres,
+		Tags:             tags,
+		Status:           input.Status,
+		Visibility:       input.Visibility,
+		Featured:         input.Featured,
+		Hot:              input.Hot,
+		Recommended:      input.Recommended,
+		PublishedAt:      now,
+		UpdatedAt:        now,
 	}
 	r.stories[s.Slug] = s
 	return domain.AdminStoryDetail{
-		AdminStorySummary: domain.AdminStorySummary{
-			Slug:        s.Slug,
-			Title:       s.Title,
-			Description: s.Description,
-			Author:      s.Author.Name,
-			Status:      s.Status,
-			Visibility:  s.Visibility,
-		},
+		AdminStorySummary: r.syncStoryAdminFields(s),
 	}, nil
 }
 
@@ -733,11 +824,50 @@ func (r *Repository) UpdateAdminStory(_ context.Context, slug string, input doma
 	if !ok {
 		return domain.AdminStoryDetail{}, fmt.Errorf("story not found")
 	}
+	now := time.Now().UTC()
 	if input.Title != "" {
 		s.Title = input.Title
 	}
+	s.AlternativeTitle = input.AlternativeTitle
 	if input.Description != "" {
 		s.Description = input.Description
+	}
+	s.CoverURL = input.CoverURL
+	s.CoverAlt = input.CoverAlt
+	if strings.TrimSpace(input.AuthorName) != "" {
+		aSlug := slugify(input.AuthorName)
+		rec := r.upsertTaxonomyLocked("authors", aSlug, input.AuthorName, "", now)
+		if rec != nil {
+			s.Author = domain.Taxonomy{ID: rec.ID, Slug: rec.Slug, Name: rec.Name}
+		}
+	}
+	if input.Genres != nil {
+		genres := make([]domain.Taxonomy, 0, len(input.Genres))
+		for _, gSlug := range input.Genres {
+			gSlug = strings.TrimSpace(gSlug)
+			if gSlug == "" {
+				continue
+			}
+			rec := r.upsertTaxonomyLocked("genres", gSlug, gSlug, "", now)
+			if rec != nil {
+				genres = append(genres, domain.Taxonomy{ID: rec.ID, Slug: rec.Slug, Name: rec.Name})
+			}
+		}
+		s.Genres = genres
+	}
+	if input.Tags != nil {
+		tags := make([]domain.Taxonomy, 0, len(input.Tags))
+		for _, tSlug := range input.Tags {
+			tSlug = strings.TrimSpace(tSlug)
+			if tSlug == "" {
+				continue
+			}
+			rec := r.upsertTaxonomyLocked("tags", tSlug, tSlug, "", now)
+			if rec != nil {
+				tags = append(tags, domain.Taxonomy{ID: rec.ID, Slug: rec.Slug, Name: rec.Name})
+			}
+		}
+		s.Tags = tags
 	}
 	if input.Status != "" {
 		s.Status = input.Status
@@ -745,16 +875,13 @@ func (r *Repository) UpdateAdminStory(_ context.Context, slug string, input doma
 	if input.Visibility != "" {
 		s.Visibility = input.Visibility
 	}
+	s.Featured = input.Featured
+	s.Hot = input.Hot
+	s.Recommended = input.Recommended
+	s.UpdatedAt = now
 	r.stories[slug] = s
 	return domain.AdminStoryDetail{
-		AdminStorySummary: domain.AdminStorySummary{
-			Slug:        s.Slug,
-			Title:       s.Title,
-			Description: s.Description,
-			Author:      s.Author.Name,
-			Status:      s.Status,
-			Visibility:  s.Visibility,
-		},
+		AdminStorySummary: r.syncStoryAdminFields(s),
 	}, nil
 }
 
@@ -783,29 +910,85 @@ func (r *Repository) RestoreAdminStory(_ context.Context, slug string, _ *int64)
 	return nil
 }
 
-func (r *Repository) ListAdminChapters(_ context.Context, storySlug string, _ domain.AdminChapterFilter) (domain.AdminChapterList, error) {
+func (r *Repository) ListAdminChapters(_ context.Context, storySlug string, filter domain.AdminChapterFilter) (domain.AdminChapterList, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	s, ok := r.stories[storySlug]
 	if !ok {
 		return domain.AdminChapterList{}, fmt.Errorf("story not found")
 	}
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	limit := filter.Limit
+	if limit < 1 || limit > 100 {
+		limit = 50
+	}
+	q := strings.ToLower(strings.TrimSpace(filter.Query))
 	items := make([]domain.AdminChapterSummary, 0, len(s.Chapters))
 	for _, ch := range s.Chapters {
+		if ch.DeletedAt != nil {
+			continue
+		}
+		key := chapterKey(storySlug, ch.Slug)
+		vis := r.chapterVisibility[key]
+		if vis == "" {
+			vis = ch.Visibility
+		}
+		if vis == "" {
+			vis = "public"
+		}
+		sched := r.chapterSchedules[key]
+		if filter.Visibility == "scheduled" {
+			if vis != "draft" || sched == nil {
+				continue
+			}
+		} else if filter.Visibility != "" && vis != filter.Visibility {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(ch.Title), q) && !strings.Contains(strings.ToLower(ch.Slug), q) {
+			continue
+		}
+		var pubAt *time.Time
+		if !ch.PublishedAt.IsZero() {
+			t := ch.PublishedAt
+			pubAt = &t
+		}
 		items = append(items, domain.AdminChapterSummary{
-			Number:     float64(ch.Number),
-			Slug:       ch.Slug,
-			Title:      ch.Title,
-			WordCount:  ch.WordCount,
-			Visibility: ch.Visibility,
+			ID:                 ch.ID,
+			Number:             float64(ch.Number),
+			Slug:               ch.Slug,
+			Title:              ch.Title,
+			WordCount:          ch.WordCount,
+			Visibility:         vis,
+			ContentFormat:      "markdown",
+			ScheduledPublishAt: sched,
+			PublishedAt:        pubAt,
+			CreatedAt:          s.PublishedAt,
+			UpdatedAt:          s.UpdatedAt,
 		})
 	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Number < items[j].Number })
+	total := len(items)
+	start := (page - 1) * limit
+	if start > total {
+		start = total
+	}
+	end := start + limit
+	if end > total {
+		end = total
+	}
+	totalPages := (total + limit - 1) / limit
+	if totalPages == 0 && total == 0 {
+		totalPages = 1
+	}
 	return domain.AdminChapterList{
-		Items:      items,
-		Total:      len(items),
-		Page:       1,
-		Limit:      20,
-		TotalPages: 1,
+		Items:      items[start:end],
+		Total:      total,
+		Page:       page,
+		Limit:      limit,
+		TotalPages: totalPages,
 	}, nil
 }
 
@@ -818,13 +1001,28 @@ func (r *Repository) GetAdminChapter(_ context.Context, storySlug, chapterSlug s
 	}
 	for _, ch := range s.Chapters {
 		if ch.Slug == chapterSlug {
+			key := chapterKey(storySlug, ch.Slug)
+			vis := r.chapterVisibility[key]
+			if vis == "" {
+				vis = ch.Visibility
+			}
+			var pubAt *time.Time
+			if !ch.PublishedAt.IsZero() {
+				t := ch.PublishedAt
+				pubAt = &t
+			}
 			return domain.AdminChapterDetail{
 				AdminChapterSummary: domain.AdminChapterSummary{
-					Number:     float64(ch.Number),
-					Slug:       ch.Slug,
-					Title:      ch.Title,
-					WordCount:  ch.WordCount,
-					Visibility: ch.Visibility,
+					ID:                 ch.ID,
+					Number:             float64(ch.Number),
+					Slug:               ch.Slug,
+					Title:              ch.Title,
+					WordCount:          ch.WordCount,
+					Visibility:         vis,
+					ContentFormat:      "markdown",
+					ScheduledPublishAt: r.chapterSchedules[key],
+					PublishedAt:        pubAt,
+					DeletedAt:          ch.DeletedAt,
 				},
 				ContentBody: ch.Content,
 			}, true, nil
@@ -844,14 +1042,26 @@ func (r *Repository) CreateAdminChapter(_ context.Context, storySlug string, inp
 	if wordCount == 0 && input.Content != "" {
 		wordCount = len(strings.Fields(input.Content))
 	}
+	if input.Visibility == "" {
+		input.Visibility = "draft"
+	}
+	now := time.Now().UTC()
 	var pubAt *time.Time
 	var chapterPubAt time.Time
+	schedAt := input.ScheduledPublishAt
 	if input.Visibility == "public" {
-		now := time.Now()
-		pubAt = &now
-		chapterPubAt = now
+		schedAt = nil
+		if input.PublishedAt != nil && !input.PublishedAt.IsZero() {
+			t := *input.PublishedAt
+			pubAt = &t
+			chapterPubAt = t
+		} else {
+			pubAt = &now
+			chapterPubAt = now
+		}
 	}
 	ch := domain.Chapter{
+		ID:          storySlug + "-" + input.Slug,
 		StorySlug:   storySlug,
 		Number:      int(input.Number),
 		Slug:        input.Slug,
@@ -862,14 +1072,28 @@ func (r *Repository) CreateAdminChapter(_ context.Context, storySlug string, inp
 		PublishedAt: chapterPubAt,
 	}
 	s.Chapters = append(s.Chapters, ch)
+	s.UpdatedAt = now
 	r.stories[storySlug] = s
+	key := chapterKey(storySlug, ch.Slug)
+	r.chapterVisibility[key] = input.Visibility
+	if schedAt != nil {
+		t := *schedAt
+		r.chapterSchedules[key] = &t
+	} else {
+		delete(r.chapterSchedules, key)
+	}
 	return domain.AdminChapterSummary{
-		Number:      float64(ch.Number),
-		Slug:        ch.Slug,
-		Title:       ch.Title,
-		WordCount:   ch.WordCount,
-		Visibility:  ch.Visibility,
-		PublishedAt: pubAt,
+		ID:                 ch.ID,
+		Number:             float64(ch.Number),
+		Slug:               ch.Slug,
+		Title:              ch.Title,
+		WordCount:          ch.WordCount,
+		Visibility:         ch.Visibility,
+		ContentFormat:      "markdown",
+		ScheduledPublishAt: schedAt,
+		PublishedAt:        pubAt,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}, nil
 }
 
@@ -880,8 +1104,15 @@ func (r *Repository) UpdateAdminChapter(_ context.Context, storySlug, chapterSlu
 	if !ok {
 		return domain.AdminChapterSummary{}, fmt.Errorf("story not found")
 	}
+	now := time.Now().UTC()
 	for i, ch := range s.Chapters {
-		if ch.Slug == chapterSlug {
+		if ch.Slug == chapterSlug && ch.DeletedAt == nil {
+			if input.Number > 0 {
+				ch.Number = int(input.Number)
+			}
+			if input.Slug != "" {
+				ch.Slug = input.Slug
+			}
 			if input.Title != "" {
 				ch.Title = input.Title
 			}
@@ -892,14 +1123,42 @@ func (r *Repository) UpdateAdminChapter(_ context.Context, storySlug, chapterSlu
 			if input.Visibility != "" {
 				ch.Visibility = input.Visibility
 			}
+			key := chapterKey(storySlug, ch.Slug)
+			var schedAt *time.Time
+			if ch.Visibility == "public" {
+				if ch.PublishedAt.IsZero() {
+					ch.PublishedAt = now
+				}
+				delete(r.chapterSchedules, key)
+			} else {
+				schedAt = input.ScheduledPublishAt
+				if schedAt != nil {
+					t := *schedAt
+					r.chapterSchedules[key] = &t
+				} else {
+					delete(r.chapterSchedules, key)
+				}
+			}
+			r.chapterVisibility[key] = ch.Visibility
 			s.Chapters[i] = ch
+			s.UpdatedAt = now
 			r.stories[storySlug] = s
+			var pubAt *time.Time
+			if !ch.PublishedAt.IsZero() {
+				t := ch.PublishedAt
+				pubAt = &t
+			}
 			return domain.AdminChapterSummary{
-				Number:     float64(ch.Number),
-				Slug:       ch.Slug,
-				Title:      ch.Title,
-				WordCount:  ch.WordCount,
-				Visibility: ch.Visibility,
+				ID:                 ch.ID,
+				Number:             float64(ch.Number),
+				Slug:               ch.Slug,
+				Title:              ch.Title,
+				WordCount:          ch.WordCount,
+				Visibility:         ch.Visibility,
+				ContentFormat:      "markdown",
+				ScheduledPublishAt: schedAt,
+				PublishedAt:        pubAt,
+				UpdatedAt:          now,
 			}, nil
 		}
 	}
@@ -913,9 +1172,11 @@ func (r *Repository) DeleteAdminChapter(_ context.Context, storySlug, chapterSlu
 	if !ok {
 		return fmt.Errorf("story not found")
 	}
+	now := time.Now().UTC()
 	for i, ch := range s.Chapters {
-		if ch.Slug == chapterSlug {
-			s.Chapters = append(s.Chapters[:i], s.Chapters[i+1:]...)
+		if ch.Slug == chapterSlug && ch.DeletedAt == nil {
+			ch.DeletedAt = &now
+			s.Chapters[i] = ch
 			r.stories[storySlug] = s
 			return nil
 		}
@@ -923,8 +1184,46 @@ func (r *Repository) DeleteAdminChapter(_ context.Context, storySlug, chapterSlu
 	return fmt.Errorf("chapter not found")
 }
 
-func (r *Repository) BulkAdminChapters(_ context.Context, _ string, _ domain.AdminBulkChapterInput, _ *int64) (int, error) {
-	return 0, nil
+func (r *Repository) BulkAdminChapters(_ context.Context, storySlug string, input domain.AdminBulkChapterInput, _ *int64) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.stories[storySlug]
+	if !ok {
+		return 0, fmt.Errorf("story not found")
+	}
+	targets := make(map[string]bool, len(input.ChapterSlugs))
+	for _, sl := range input.ChapterSlugs {
+		targets[sl] = true
+	}
+	now := time.Now().UTC()
+	count := 0
+	for i, ch := range s.Chapters {
+		if ch.DeletedAt != nil || !targets[ch.Slug] {
+			continue
+		}
+		key := chapterKey(storySlug, ch.Slug)
+		switch input.Action {
+		case "publish":
+			ch.Visibility = "public"
+			if ch.PublishedAt.IsZero() {
+				ch.PublishedAt = now
+			}
+			r.chapterVisibility[key] = "public"
+			delete(r.chapterSchedules, key)
+			count++
+		case "unpublish":
+			ch.Visibility = "draft"
+			r.chapterVisibility[key] = "draft"
+			count++
+		case "delete":
+			ch.DeletedAt = &now
+			count++
+		}
+		s.Chapters[i] = ch
+	}
+	s.UpdatedAt = now
+	r.stories[storySlug] = s
+	return count, nil
 }
 
 func (r *Repository) ListAdminComments(_ context.Context, _ domain.AdminCommentFilter) (domain.AdminCommentList, error) {
@@ -962,25 +1261,105 @@ func (r *Repository) SetCommentStatusWithAudit(_ context.Context, commentID int6
 }
 
 func (r *Repository) ListGenres(_ context.Context) ([]domain.Genre, error) {
-	return nil, nil
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]domain.Genre, 0, len(r.genres))
+	for _, rec := range r.genres {
+		if rec.DeletedAt != nil {
+			continue
+		}
+		out = append(out, domain.Genre{ID: rec.ID, Slug: rec.Slug, Name: rec.Name})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 func (r *Repository) ListAuthors(_ context.Context) ([]domain.Author, error) {
-	return nil, nil
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]domain.Author, 0, len(r.authors))
+	for _, rec := range r.authors {
+		if rec.DeletedAt != nil {
+			continue
+		}
+		out = append(out, domain.Author{ID: rec.ID, Slug: rec.Slug, Name: rec.Name})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 func (r *Repository) GetDashboardStats(_ context.Context) (domain.AdminDashboardStats, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	totalChapters := int64(0)
+	var totalStories, totalChapters, totalViews, scheduledChapters, totalAudioTracks int64
 	for _, s := range r.stories {
-		totalChapters += int64(len(s.Chapters))
+		if s.DeletedAt != nil {
+			continue
+		}
+		totalStories++
+		totalViews += int64(s.Views)
+		for _, ch := range s.Chapters {
+			if ch.DeletedAt != nil {
+				continue
+			}
+			totalChapters++
+			key := chapterKey(s.Slug, ch.Slug)
+			vis := r.chapterVisibility[key]
+			if vis == "" {
+				vis = ch.Visibility
+			}
+			if vis == "draft" && r.chapterSchedules[key] != nil {
+				scheduledChapters++
+			}
+		}
+		for _, tr := range s.AudioTracks {
+			ch := findChapterInStory(s, tr.ChapterSlug)
+			if ch != nil && ch.DeletedAt != nil {
+				continue
+			}
+			totalAudioTracks++
+		}
+	}
+	var pendingComments int64
+	for _, c := range r.comments {
+		if c.Status == "pending" {
+			pendingComments++
+		}
+	}
+	var newFeedback int64
+	for _, f := range r.feedback {
+		if f.Status == "open" || f.Status == "new" {
+			newFeedback++
+		}
+	}
+	var totalGenres, totalAuthors, totalTags int64
+	for _, rec := range r.genres {
+		if rec.DeletedAt == nil {
+			totalGenres++
+		}
+	}
+	for _, rec := range r.authors {
+		if rec.DeletedAt == nil {
+			totalAuthors++
+		}
+	}
+	for _, rec := range r.tags {
+		if rec.DeletedAt == nil {
+			totalTags++
+		}
 	}
 	return domain.AdminDashboardStats{
-		TotalStories:    int64(len(r.stories)),
-		TotalChapters:   totalChapters,
-		TotalUsers:      int64(len(r.users)),
-		PendingComments: 0,
+		TotalStories:      totalStories,
+		TotalChapters:     totalChapters,
+		TotalUsers:        int64(len(r.users)),
+		PendingComments:   pendingComments,
+		TotalViews:        totalViews,
+		NewFeedbackCount:  newFeedback,
+		ScheduledChapters: scheduledChapters,
+		TotalAudioTracks:  totalAudioTracks,
+		TotalGenres:       totalGenres,
+		TotalAuthors:      totalAuthors,
+		TotalTags:         totalTags,
 	}, nil
 }
 

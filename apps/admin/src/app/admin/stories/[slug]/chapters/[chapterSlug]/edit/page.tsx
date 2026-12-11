@@ -7,9 +7,20 @@ import {
   publicWebBase,
   updateAdminChapter,
 } from "@/lib/api";
-import { canManageStories, canPublishOrDeleteStories } from "@/lib/permissions";
+import {
+  canManageAudio,
+  canManageStories,
+  canPublishOrDeleteStories,
+  canScheduleChapter,
+} from "@/lib/permissions";
 import type { AdminChapterDetail, AdminChapterInput } from "@/lib/types";
+import {
+  fromUtcIsoToLocalInput,
+  isFutureSchedule,
+  toUtcIsoFromLocalInput,
+} from "@/lib/wave2-helpers";
 import { useAdminUser } from "@/components/auth-guard";
+import { ChapterAudioPanel } from "@/components/chapter-audio-panel";
 import { useToast } from "@/components/toast-region";
 
 function countWords(text: string): number {
@@ -29,6 +40,8 @@ export default function EditChapterPage({
 
   const allowManage = canManageStories(user.role);
   const allowPublish = canPublishOrDeleteStories(user.role);
+  const allowSchedule = canScheduleChapter(user.role);
+  const allowAudio = canManageAudio(user.role);
 
   const [chapter, setChapter] = useState<AdminChapterDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,6 +53,7 @@ export default function EditChapterPage({
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [visibility, setVisibility] = useState<"public" | "draft" | "hidden">("public");
+  const [scheduledLocal, setScheduledLocal] = useState("");
 
   useEffect(() => {
     if (!allowManage) {
@@ -53,6 +67,7 @@ export default function EditChapterPage({
         setTitle(ch.title);
         setContent(ch.contentBody || "");
         setVisibility(allowPublish ? ch.visibility : "draft");
+        setScheduledLocal(fromUtcIsoToLocalInput(ch.scheduledPublishAt));
       })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : "Không tìm thấy chương.");
@@ -85,6 +100,16 @@ export default function EditChapterPage({
 
     const effectiveVisibility = allowPublish ? visibility : "draft";
 
+    let scheduledPublishAt: string | null = null;
+    if (effectiveVisibility === "draft" && allowSchedule && scheduledLocal.trim()) {
+      const iso = toUtcIsoFromLocalInput(scheduledLocal);
+      if (!iso || !isFutureSchedule(iso)) {
+        setError("Thời gian hẹn giờ xuất bản phải nằm trong tương lai.");
+        return;
+      }
+      scheduledPublishAt = iso;
+    }
+
     try {
       setSaving(true);
       setError(null);
@@ -96,6 +121,7 @@ export default function EditChapterPage({
         content: content.trim(),
         wordCount: countWords(content),
         visibility: effectiveVisibility,
+        scheduledPublishAt,
       };
       await updateAdminChapter(slug, chapterSlug, payload);
       setSavedMsg("Đã lưu cập nhật chương thành công.");
@@ -256,6 +282,40 @@ export default function EditChapterPage({
               </p>
             )}
           </div>
+
+          {visibility === "draft" && (
+            <div className="field">
+              <label htmlFor="scheduledPublishAt" className="field-label">
+                Hẹn giờ xuất bản (Tuỳ chọn)
+              </label>
+              <div className="schedule-panel">
+                <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                  <input
+                    id="scheduledPublishAt"
+                    type="datetime-local"
+                    className="input"
+                    disabled={!allowSchedule || saving}
+                    value={scheduledLocal}
+                    onChange={(event) => setScheduledLocal(event.target.value)}
+                  />
+                  {allowSchedule && scheduledLocal && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setScheduledLocal("")}
+                    >
+                      Xoá lịch
+                    </button>
+                  )}
+                </div>
+                <p className="field-hint">
+                  {allowSchedule
+                    ? "Giờ địa phương (sẽ tự quy đổi sang UTC khi lưu). Xoá trắng nếu không còn hẹn giờ."
+                    : "Chỉ Quản trị viên mới có quyền hẹn giờ tự động xuất bản chương."}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="form-footer">
@@ -267,6 +327,15 @@ export default function EditChapterPage({
           </button>
         </div>
       </form>
+
+      {allowAudio && (
+        <ChapterAudioPanel
+          storySlug={slug}
+          chapterSlug={chapterSlug}
+          chapterTitle={title || chapter?.title}
+          userRole={user.role}
+        />
+      )}
     </div>
   );
 }
