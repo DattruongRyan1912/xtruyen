@@ -32,6 +32,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     description,
     path: routes.story(story.slug),
     type: "book",
+    image: story.coverUrl,
   });
 }
 
@@ -42,7 +43,13 @@ export default async function StoryPage({ params }: Props) {
 
   const description = publicCopy(story.description, `อ่านนิยาย ${story.title} บน NovellaThai`);
   const authorName = publicCopy(story.author.name, TH_COPY.brand.authorFallback);
-  const bookJsonLd = buildBookJsonLd({ ...story, description, author: { name: authorName } });
+  const bookJsonLd = buildBookJsonLd({
+    ...story,
+    description,
+    author: { name: authorName },
+    coverUrl: story.coverUrl,
+    rating: story.rating,
+  });
   const breadcrumbJsonLd = buildBreadcrumbJsonLd([
     { name: TH_COPY.nav.home, url: absoluteUrl(routes.home()) },
     { name: TH_COPY.catalog.title, url: absoluteUrl(routes.catalog()) },
@@ -52,9 +59,10 @@ export default async function StoryPage({ params }: Props) {
   const visibleTags = (story.tags ?? []).filter((tag) => tag.slug !== "synthetic");
 
   return (
-    <div className="shell page-space">
+    <div className="shell page-space portal-secondary-page">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(bookJsonLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbJsonLd) }} />
+
       <nav className="breadcrumb" aria-label="เส้นทางนำทาง">
         <Link href={routes.home()}>{TH_COPY.nav.home}</Link>
         <span aria-hidden="true">/</span>
@@ -62,20 +70,29 @@ export default async function StoryPage({ params }: Props) {
         <span aria-hidden="true">/</span>
         <span aria-current="page">{story.title}</span>
       </nav>
-      <div className="story-detail-header">
-        <BookCover story={story} size="large" decorative={false} />
+
+      <section className="story-detail-header story-detail-stage">
+        <BookCover
+          story={story}
+          size="large"
+          decorative={false}
+          priority={true}
+          genreLabel={story.genres?.[0]?.name}
+        />
         <div className="story-detail-copy">
-          <p className="eyebrow">{TH_COPY.story.eyebrow}</p>
+          <div className="spotlight-lead-kicker-row">
+            <span className="spotlight-kicker">{TH_COPY.story.eyebrow}</span>
+            <StatusBadge status={story.status} />
+            {story.hasAudio ? <span className="portal-mini-badge audio">{TH_COPY.story.audioBadge}</span> : null}
+          </div>
           <h1>{story.title}</h1>
           <p className="muted">
             {TH_COPY.story.authorLabel} <span className="strong">{authorName}</span>
           </p>
-          <div className="badge-row">
-            <StatusBadge status={story.status} />
-            {story.hasAudio ? <span className="audio-badge">{TH_COPY.story.audioBadge}</span> : null}
-            <span className="rating">★ {story.rating.toFixed(1)}</span>
-          </div>
           <div className="detail-facts">
+            <span className="rating">
+              <Icon name="star" size={13} /> {story.rating.toFixed(1)}
+            </span>
             <span>
               <strong>{formatThaiNumber(story.totalChapters)}</strong> {TH_COPY.story.chaptersUnit}
             </span>
@@ -86,7 +103,7 @@ export default async function StoryPage({ params }: Props) {
               {TH_COPY.story.updatedPrefix} {formatThaiDate(story.updatedAt)}
             </span>
           </div>
-          <p>{description}</p>
+          <p className="story-detail-synopsis">{description}</p>
           <div className="detail-actions">
             <Link
               className="button button-primary"
@@ -101,8 +118,10 @@ export default async function StoryPage({ params }: Props) {
             ) : null}
           </div>
         </div>
-      </div>
+      </section>
+
       {story.audioTracks?.length ? <AudioPlayer storySlug={story.slug} tracks={story.audioTracks} /> : null}
+
       <div className="story-detail-columns">
         <section className="content-section">
           <div className="section-heading">
@@ -121,23 +140,24 @@ export default async function StoryPage({ params }: Props) {
           )}
           <EngagementPanel storySlug={story.slug} />
         </section>
+
         <aside className="sidebar">
-          <div className="sidebar-section">
+          <div className="sidebar-section editorial-sidebar-card">
             <h2>{TH_COPY.story.genresTitle}</h2>
             <div className="taxonomy-list">
               {story.genres.map((genre) => (
-                <Link key={genre.id} href={routes.genre(genre.slug)}>
+                <Link key={genre.id} href={routes.genre(genre.slug)} className="discovery-pill">
                   {genre.name}
                 </Link>
               ))}
             </div>
           </div>
           {visibleTags.length ? (
-            <div className="sidebar-section">
+            <div className="sidebar-section editorial-sidebar-card">
               <h2>{TH_COPY.story.tagsTitle}</h2>
               <div className="taxonomy-list">
                 {visibleTags.map((tag) => (
-                  <Link key={tag.id} href={routes.tag(tag.slug)}>
+                  <Link key={tag.id} href={routes.tag(tag.slug)} className="discovery-pill">
                     {tag.name}
                   </Link>
                 ))}

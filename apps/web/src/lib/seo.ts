@@ -9,6 +9,7 @@ export const SITE_IN_LANGUAGE = "th-TH";
 
 export function absoluteUrl(path: string, base: string = SITE_URL): string {
   const normalizedBase = base.replace(/\/+$/, "");
+  if (/^https?:\/\//i.test(path)) return path;
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   return `${normalizedBase}${normalizedPath}`;
 }
@@ -42,33 +43,55 @@ export function buildBookJsonLd(
     slug: string;
     title: string;
     description: string;
+    coverUrl?: string;
     author?: { name?: string };
     genres?: Array<{ name: string }>;
     updatedAt?: string;
     rating?: number;
+    ratingCount?: number;
   },
   base: string = SITE_URL
 ) {
   const url = absoluteUrl(`/truyen/${encodeURIComponent(story.slug)}/`, base);
+  const coverUrl = story.coverUrl?.trim();
+  const hasRating =
+    typeof story.rating === "number" &&
+    Number.isFinite(story.rating) &&
+    story.rating > 0 &&
+    story.ratingCount !== 0;
+
   return {
     "@context": "https://schema.org",
     "@type": "Book",
     name: story.title,
     description: story.description,
     url,
+    ...(coverUrl ? { image: absoluteUrl(coverUrl, base) } : {}),
     author: {
       "@type": "Person",
       name: story.author?.name || "ไม่ระบุผู้แต่ง",
     },
     genre: (story.genres ?? []).map((genre) => genre.name),
     inLanguage: SITE_IN_LANGUAGE,
+    ...(hasRating
+      ? {
+          aggregateRating: {
+            "@type": "AggregateRating",
+            ratingValue: Number((story.rating as number).toFixed(1)),
+            bestRating: 5,
+            worstRating: 1,
+            ratingCount:
+              typeof story.ratingCount === "number" && story.ratingCount > 0 ? story.ratingCount : 1,
+          },
+        }
+      : {}),
     ...(story.updatedAt ? { dateModified: story.updatedAt } : {}),
   };
 }
 
 export function buildChapterJsonLd(
   story: { slug: string; title: string },
-  chapter: { slug: string; number: number; publishedAt?: string },
+  chapter: { slug: string; number: number; wordCount?: number; publishedAt?: string },
   chapterTitle: string,
   base: string = SITE_URL
 ) {
@@ -90,6 +113,9 @@ export function buildChapterJsonLd(
       url: storyUrl,
     },
     inLanguage: SITE_IN_LANGUAGE,
+    ...(typeof chapter.wordCount === "number" && chapter.wordCount > 0
+      ? { wordCount: chapter.wordCount }
+      : {}),
     ...(chapter.publishedAt ? { datePublished: chapter.publishedAt } : {}),
   };
 }
@@ -112,22 +138,92 @@ export function buildBreadcrumbJsonLd(items: BreadcrumbItem[]) {
   };
 }
 
+export function buildCollectionPageJsonLd(
+  {
+    name,
+    description,
+    path,
+    items,
+  }: {
+    name: string;
+    description: string;
+    path: string;
+    items: Array<{ name: string; url: string }>;
+  },
+  base: string = SITE_URL
+) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name,
+    description,
+    url: absoluteUrl(path, base),
+    inLanguage: SITE_IN_LANGUAGE,
+    mainEntity: {
+      "@type": "ItemList",
+      numberOfItems: items.length,
+      itemListElement: items.map((item, index) => ({
+        "@type": "ListItem",
+        position: index + 1,
+        name: item.name,
+        url: absoluteUrl(item.url, base),
+      })),
+    },
+  };
+}
+
+export function buildWebPageJsonLd(
+  {
+    name,
+    description,
+    path,
+  }: {
+    name: string;
+    description: string;
+    path: string;
+  },
+  base: string = SITE_URL
+) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    name,
+    description,
+    url: absoluteUrl(path, base),
+    inLanguage: SITE_IN_LANGUAGE,
+    isPartOf: {
+      "@type": "WebSite",
+      name: SITE_NAME,
+      url: `${base.replace(/\/+$/, "")}/`,
+    },
+  };
+}
+
 export function buildPageMetadata({
   title,
   description,
   path,
   type = "website",
   noIndex = false,
+  robots,
+  image,
+  absoluteTitle = false,
 }: {
   title: string;
   description: string;
   path: string;
   type?: "website" | "book" | "article";
   noIndex?: boolean;
+  robots?: Metadata["robots"];
+  image?: string;
+  absoluteTitle?: boolean;
 }): Metadata {
   const canonical = path.startsWith("/") ? path : `/${path}`;
+  const resolvedImage = image?.trim() ? absoluteUrl(image.trim()) : undefined;
+  const resolvedRobots = robots ?? (noIndex ? { index: false, follow: false } : undefined);
+
   return {
-    title,
+    title: absoluteTitle ? { absolute: title } : title,
     description,
     alternates: { canonical },
     openGraph: {
@@ -137,13 +233,15 @@ export function buildPageMetadata({
       title,
       description,
       url: canonical,
+      ...(resolvedImage ? { images: [{ url: resolvedImage }] } : {}),
     },
     twitter: {
-      card: "summary",
+      card: resolvedImage ? "summary_large_image" : "summary",
       title,
       description,
+      ...(resolvedImage ? { images: [resolvedImage] } : {}),
     },
-    ...(noIndex ? { robots: { index: false, follow: false } } : {}),
+    ...(resolvedRobots ? { robots: resolvedRobots } : {}),
   };
 }
 

@@ -23,7 +23,28 @@ const required = [
   ["/v1/admin/logs", "get"],
   ["/v1/admin/analytics/overview", "get"],
   ["/v1/admin/operations/seo", "get"],
-  ["/v1/admin/cache/purge", "post"]
+  ["/v1/admin/cache/purge", "post"],
+  // Wave 4 Import, Translation Pipeline, TTS Queue, Media & Permissions Matrix
+  ["/v1/admin/import/batches", "get"],
+  ["/v1/admin/import/batches/{id}", "get"],
+  ["/v1/admin/import/preview", "post"],
+  ["/v1/admin/import/batches/{id}/commit", "post"],
+  ["/v1/admin/translations", "get"],
+  ["/v1/admin/translations/{storySlug}/{chapterSlug}", "get"],
+  ["/v1/admin/translations/{storySlug}/{chapterSlug}", "put"],
+  ["/v1/admin/translations/{storySlug}/{chapterSlug}/approve", "post"],
+  ["/v1/internal/translations/pending", "get"],
+  ["/v1/internal/translations/push", "post"],
+  ["/v1/admin/tts/jobs", "get"],
+  ["/v1/admin/tts/jobs", "post"],
+  ["/v1/admin/tts/jobs/{id}/retry", "post"],
+  ["/v1/admin/tts/jobs/{id}/cancel", "post"],
+  ["/v1/admin/permissions/matrix", "get"],
+  ["/v1/admin/media/audio", "post"],
+  ["/v1/internal/tts/claim", "post"],
+  ["/v1/internal/tts/heartbeat", "post"],
+  ["/v1/internal/tts/complete", "post"],
+  ["/v1/internal/tts/fail", "post"]
 ];
 for (const [path, method] of required) {
   if (!document.paths?.[path]?.[method]) throw new Error(`OpenAPI route missing: ${method.toUpperCase()} ${path}`);

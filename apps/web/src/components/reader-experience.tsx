@@ -28,6 +28,7 @@ export function ReaderExperience({ data }: { data: ChapterDetail }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [hydratedPrefs, setHydratedPrefs] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const saved = window.localStorage.getItem(preferenceKey);
@@ -66,8 +67,17 @@ export function ReaderExperience({ data }: { data: ChapterDetail }) {
         triggerRef.current?.focus();
       }
     };
+    const onPointerDown = (event: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(event.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
   }, [settingsOpen]);
 
   useEffect(() => {
@@ -107,7 +117,7 @@ export function ReaderExperience({ data }: { data: ChapterDetail }) {
             <Icon name="arrow-left" size={17} />
             <span>{data.story.title}</span>
           </Link>
-          <div className="reader-settings">
+          <div className="reader-settings" ref={settingsRef}>
             <button
               ref={triggerRef}
               className="reader-settings-trigger"

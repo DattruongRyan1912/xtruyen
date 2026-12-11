@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getChapter } from "@/lib/api";
 import { ReaderExperience } from "@/components/reader-experience";
@@ -44,9 +45,16 @@ export default async function ReaderPage({ params }: Props) {
   ]);
 
   return (
-    <div className="shell page-space">
+    <div className="shell page-space reader-page-wrap">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(chapterJsonLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbJsonLd) }} />
+      <nav className="breadcrumb" aria-label="เส้นทางนำทาง">
+        <Link href={routes.home()}>{TH_COPY.nav.home}</Link>
+        <span aria-hidden="true">/</span>
+        <Link href={routes.story(data.story.slug)}>{data.story.title}</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{chapterTitle}</span>
+      </nav>
       <ReaderExperience data={data} />
       <EngagementPanel storySlug={data.story.slug} chapterSlug={data.chapter.slug} />
     </div>

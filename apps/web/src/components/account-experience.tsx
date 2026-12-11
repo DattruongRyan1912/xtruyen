@@ -84,14 +84,15 @@ export function AccountExperience() {
   }
 
   return (
-    <section className="account-panel">
+    <section className="account-panel editorial-panel">
       <p className="eyebrow">{TH_COPY.account.eyebrow}</p>
       <h1>{mode === "login" ? TH_COPY.account.loginTitle : TH_COPY.account.registerTitle}</h1>
       <p className="muted">{TH_COPY.account.guestSubtitle}</p>
       <form className="account-form" onSubmit={submit}>
-        <label>
+        <label htmlFor="account-email">
           {TH_COPY.account.emailLabel}
           <input
+            id="account-email"
             type="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
@@ -99,9 +100,10 @@ export function AccountExperience() {
             required
           />
         </label>
-        <label>
+        <label htmlFor="account-password">
           {TH_COPY.account.passwordLabel}
           <input
+            id="account-password"
             type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
@@ -191,7 +193,7 @@ function AuthenticatedAccount({ user, onLogout }: { user: User; onLogout: () => 
   }
 
   return (
-    <section className="account-panel account-workspace">
+    <section className="account-panel account-workspace editorial-panel">
       <div className="section-heading">
         <div>
           <p className="eyebrow">{TH_COPY.account.eyebrow}</p>

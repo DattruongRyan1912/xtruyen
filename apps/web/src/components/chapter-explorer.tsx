@@ -24,20 +24,26 @@ export function ChapterExplorer({ storySlug, chapters }: { storySlug: string; ch
   }, [chapters, order, query]);
 
   return (
-    <div className="chapter-explorer">
+    <div className="chapter-explorer editorial-panel">
       <div className="chapter-toolbar">
-        <label className="chapter-search">
+        <label className="chapter-search" htmlFor="chapter-search-input">
           <Icon className="icon" name="search" size={17} />
           <span className="sr-only">{TH_COPY.chapter.searchAria}</span>
           <input
+            id="chapter-search-input"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={TH_COPY.chapter.searchPlaceholder}
+            aria-label={TH_COPY.chapter.searchAria}
           />
         </label>
-        <label className="chapter-sort">
+        <label className="chapter-sort" htmlFor="chapter-sort-select">
           {TH_COPY.chapter.sortLabel}
-          <select value={order} onChange={(event) => setOrder(event.target.value as "oldest" | "newest")}>
+          <select
+            id="chapter-sort-select"
+            value={order}
+            onChange={(event) => setOrder(event.target.value as "oldest" | "newest")}
+          >
             <option value="oldest">{TH_COPY.chapter.sortOldest}</option>
             <option value="newest">{TH_COPY.chapter.sortNewest}</option>
           </select>
