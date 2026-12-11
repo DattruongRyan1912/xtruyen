@@ -10,7 +10,7 @@ docs
 apps/web/.next
 apps/web/node_modules
 apps/api/bin
-apps/worker
+apps/worker/bin
 .env
 .env.*
 !.env.example
