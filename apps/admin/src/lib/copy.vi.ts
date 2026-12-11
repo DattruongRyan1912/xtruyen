@@ -6,6 +6,48 @@ export const STUDIO_COPY = {
     admin: "Quản trị viên",
     editor: "Biên tập viên",
     moderator: "Kiểm duyệt viên",
+    reader: "Độc giả",
+  } as Record<string, string>,
+  userStatusLabels: {
+    active: "Đang hoạt động",
+    banned: "Đã khoá",
+  } as Record<string, string>,
+  feedbackStatusLabels: {
+    new: "Mới",
+    open: "Mới",
+    triaged: "Đã phân loại",
+    in_progress: "Đang xử lý",
+    fixed: "Đã xử lý",
+    resolved: "Đã xử lý",
+    closed: "Đã đóng",
+    spam: "Spam",
+  } as Record<string, string>,
+  feedbackCategoryLabels: {
+    bug: "Lỗi hệ thống",
+    content: "Nội dung",
+    suggestion: "Đề xuất",
+    other: "Khác",
+  } as Record<string, string>,
+  feedbackReportTypeLabels: {
+    content_error: "Lỗi nội dung",
+    typo: "Lỗi chính tả",
+    audio_error: "Lỗi âm thanh",
+    dead_link: "Liên kết hỏng",
+    other: "Khác",
+  } as Record<string, string>,
+  feedbackPriorityLabels: {
+    low: "Thấp",
+    normal: "Bình thường",
+    high: "Cao",
+    urgent: "Khẩn cấp",
+  } as Record<string, string>,
+  healthStatusLabels: {
+    healthy: "Ổn định",
+    degraded: "Suy giảm",
+  } as Record<string, string>,
+  cacheModeLabels: {
+    redis: "Redis Cache",
+    direct_db: "Truy vấn trực tiếp DB",
   } as Record<string, string>,
   statusLabels: {
     ongoing: "Đang ra",

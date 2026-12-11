@@ -225,3 +225,213 @@ export type AdminCommentList = {
   limit: number;
   totalPages: number;
 };
+
+// Wave 3: Users, Feedback, Audit Logs, Analytics & Operations
+export type AdminUserItem = {
+  id: number;
+  email: string;
+  role: string;
+  status: string;
+  createdAt: string;
+  lastActiveAt?: string | null;
+  bannedAt?: string | null;
+  bannedBy?: number | null;
+  bannedByEmail?: string | null;
+  banReason?: string | null;
+  activeSessionCount: number;
+};
+
+export type AdminUserList = {
+  items: AdminUserItem[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+};
+
+export type AdminUserSession = {
+  id: string | number;
+  createdAt: string;
+  lastUsedAt?: string | null;
+  expiresAt: string;
+  revokedAt?: string | null;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+  active: boolean;
+};
+
+export type AdminUserDetail = {
+  user: AdminUserItem;
+  sessions: AdminUserSession[];
+};
+
+export type AdminFeedbackItem = {
+  id: number;
+  userId?: number | null;
+  userEmail?: string | null;
+  email?: string | null;
+  category: string;
+  reportType?: string;
+  targetType?: string;
+  storyId?: number | null;
+  storySlug?: string | null;
+  storyTitle?: string | null;
+  chapterId?: number | null;
+  chapterSlug?: string | null;
+  chapterNumber?: number | null;
+  audioTrackId?: number | null;
+  body: string;
+  status: string;
+  priority: string;
+  assignedTo?: number | null;
+  assignedToEmail?: string | null;
+  resolvedBy?: number | null;
+  resolvedByEmail?: string | null;
+  resolutionNote?: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
+  resolvedAt?: string | null;
+  closedAt?: string | null;
+};
+
+export type AdminFeedbackList = {
+  items: AdminFeedbackItem[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+};
+
+export type AdminFeedbackUpdateInput = {
+  status?: string;
+  priority?: string;
+  assignedTo?: number;
+  clearAssignee?: boolean;
+  resolutionNote?: string;
+};
+
+export type AdminAuditLogItem = {
+  id: number;
+  actorUserId?: number | null;
+  actorId?: number | null;
+  actorEmail?: string | null;
+  actorRole?: string | null;
+  action: string;
+  resourceType: string;
+  resourceId: string;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+  requestId?: string | null;
+  changes?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
+  createdAt: string;
+};
+
+export type AdminAuditLogList = {
+  items: AdminAuditLogItem[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+};
+
+export type AnalyticsDailyView = {
+  date: string;
+  views: number;
+  uniqueReaders: number;
+};
+
+export type AnalyticsTopStory = {
+  id?: string | number;
+  slug: string;
+  title: string;
+  author?: string;
+  viewCount?: number;
+  views?: number;
+  totalChapters?: number;
+  ratingAverage?: number;
+  status?: string;
+  visibility?: string;
+};
+
+export type AnalyticsGenreBreakdown = {
+  slug: string;
+  name: string;
+  storyCount: number;
+};
+
+export type AnalyticsStatusBreakdown = {
+  status: string;
+  count: number;
+};
+
+export type AnalyticsVisibilityBreakdown = {
+  visibility: string;
+  count: number;
+};
+
+export type ServiceHealthCheck = {
+  status: string;
+  latencyMs?: number;
+  message?: string;
+  mode?: string;
+  details?: string;
+  scheduledDueCount?: number;
+};
+
+export type StorageHealthBucket = {
+  status?: string;
+  path?: string;
+  writable?: boolean;
+  fileCount?: number;
+  totalBytes?: number;
+  message?: string;
+};
+
+export type AdminSystemHealth = {
+  checkedAt: string;
+  postgres: ServiceHealthCheck;
+  redis: ServiceHealthCheck;
+  scheduler: ServiceHealthCheck;
+  storage: {
+    status?: string;
+    covers: StorageHealthBucket;
+    audio: StorageHealthBucket;
+  };
+};
+
+export type AdminAnalyticsOverview = {
+  days: number;
+  fromDate: string;
+  toDate: string;
+  dailyViews: AnalyticsDailyView[];
+  topStories: AnalyticsTopStory[];
+  genreBreakdown: AnalyticsGenreBreakdown[];
+  statusBreakdown: AnalyticsStatusBreakdown[];
+  visibilityBreakdown: AnalyticsVisibilityBreakdown[];
+  health: AdminSystemHealth;
+};
+
+export type AdminSeoStatus = {
+  publicStories: number;
+  publicChapters: number;
+  activeGenres: number;
+  activeTags: number;
+  staticRoutes: number | string[];
+  estimatedSitemapUrls: number;
+  disallowedRoutes: string[];
+  scheduledDueCount: number;
+  cacheMode: "redis" | "direct_db" | string;
+  checkedAt: string;
+};
+
+export type AdminCachePurgeResult = {
+  purged: boolean;
+  cacheMode?: "redis" | "direct_db" | string;
+};
+
+export type AdminPublishDueResult = {
+  publishedCount: number;
+  storySlugs: string[];
+  chapterIds: string[];
+};

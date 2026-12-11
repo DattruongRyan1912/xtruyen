@@ -43,6 +43,63 @@ export function canDeleteAudio(role?: string | null): boolean {
   return role === "super_admin" || role === "admin";
 }
 
+export function canManageUsers(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin";
+}
+
+export function canManageFeedback(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin" || role === "moderator";
+}
+
+export function canViewAuditLogs(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin";
+}
+
+export function canViewAnalytics(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin";
+}
+
+export function canManageOperations(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin";
+}
+
+const ALL_USER_ROLES = ["reader", "editor", "moderator", "admin", "super_admin"] as const;
+const ADMIN_MANAGEABLE_ROLES = ["reader", "editor", "moderator"] as const;
+
+export function canManageTargetUser(
+  actorRole?: string | null,
+  actorId?: number | null,
+  targetRole?: string | null,
+  targetId?: number | null
+): boolean {
+  if (!actorRole || actorId == null || targetId == null) return false;
+  if (actorId === targetId) return false;
+  if (!targetRole || !(ALL_USER_ROLES as readonly string[]).includes(targetRole)) {
+    return false;
+  }
+  if (actorRole === "super_admin") {
+    return true;
+  }
+  if (actorRole === "admin") {
+    return (ADMIN_MANAGEABLE_ROLES as readonly string[]).includes(targetRole);
+  }
+  return false;
+}
+
+export function canAssignRole(
+  actorRole?: string | null,
+  newRole?: string | null
+): boolean {
+  if (!actorRole || !newRole) return false;
+  if (actorRole === "super_admin") {
+    return (ALL_USER_ROLES as readonly string[]).includes(newRole);
+  }
+  if (actorRole === "admin") {
+    return (ADMIN_MANAGEABLE_ROLES as readonly string[]).includes(newRole);
+  }
+  return false;
+}
+
 export function sanitizeReturnTo(raw?: string | null, fallback = "/admin"): string {
   if (typeof raw !== "string") return fallback;
   const trimmed = raw;

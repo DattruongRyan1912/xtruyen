@@ -10,21 +10,29 @@ import {
 import { STUDIO_COPY } from "@/lib/copy.vi";
 import {
   canManageAudio,
+  canManageFeedback,
+  canManageOperations,
   canManageStories,
   canManageTaxonomies,
+  canManageUsers,
   canModerateComments,
+  canViewAnalytics,
+  canViewAuditLogs,
 } from "@/lib/permissions";
 import type { AdminComment, AdminDashboardStats, AdminStory } from "@/lib/types";
 import { useAdminUser } from "@/components/auth-guard";
 import {
+  IconBarChart,
   IconBook,
   IconClock,
   IconComments,
   IconEye,
+  IconFileText,
   IconHeadphones,
   IconInbox,
   IconLayers,
   IconPlus,
+  IconSliders,
   IconTag,
   IconUsers,
 } from "@/components/admin-icons";
@@ -35,6 +43,11 @@ export default function AdminDashboardPage() {
   const allowTaxonomies = canManageTaxonomies(user.role);
   const allowAudio = canManageAudio(user.role);
   const allowComments = canModerateComments(user.role);
+  const allowFeedback = canManageFeedback(user.role);
+  const allowUsers = canManageUsers(user.role);
+  const allowAnalytics = canViewAnalytics(user.role);
+  const allowLogs = canViewAuditLogs(user.role);
+  const allowOperations = canManageOperations(user.role);
 
   const [stats, setStats] = useState<AdminDashboardStats | null>(null);
   const [recentStories, setRecentStories] = useState<AdminStory[]>([]);
@@ -307,6 +320,61 @@ export default function AdminDashboardPage() {
                   <div>
                     <h3>Kiểm duyệt bình luận</h3>
                     <p>Phê duyệt thảo luận hợp lệ, từ chối vi phạm hoặc đánh dấu spam.</p>
+                  </div>
+                </Link>
+              )}
+              {allowFeedback && (
+                <Link href="/admin/feedback" className="action-card">
+                  <span className="action-card-icon">
+                    <IconInbox size={18} />
+                  </span>
+                  <div>
+                    <h3>Phản hồi &amp; Báo lỗi</h3>
+                    <p>Phân loại báo lỗi nội dung, audio và cập nhật ghi chú xử lý.</p>
+                  </div>
+                </Link>
+              )}
+              {allowUsers && (
+                <Link href="/admin/users" className="action-card">
+                  <span className="action-card-icon">
+                    <IconUsers size={18} />
+                  </span>
+                  <div>
+                    <h3>Người dùng &amp; Phân quyền</h3>
+                    <p>Điều chỉnh vai trò, khoá/mở khoá tài khoản và thu hồi phiên đăng nhập.</p>
+                  </div>
+                </Link>
+              )}
+              {allowAnalytics && (
+                <Link href="/admin/analytics" className="action-card">
+                  <span className="action-card-icon">
+                    <IconBarChart size={18} />
+                  </span>
+                  <div>
+                    <h3>Thống kê &amp; Sức khoẻ</h3>
+                    <p>Theo dõi lượt đọc theo ngày, top truyện và trạng thái hạ tầng.</p>
+                  </div>
+                </Link>
+              )}
+              {allowLogs && (
+                <Link href="/admin/logs" className="action-card">
+                  <span className="action-card-icon">
+                    <IconFileText size={18} />
+                  </span>
+                  <div>
+                    <h3>Nhật ký kiểm toán</h3>
+                    <p>Tra cứu lịch sử thao tác quản trị, tác nhân và chi tiết thay đổi.</p>
+                  </div>
+                </Link>
+              )}
+              {allowOperations && (
+                <Link href="/admin/operations" className="action-card">
+                  <span className="action-card-icon">
+                    <IconSliders size={18} />
+                  </span>
+                  <div>
+                    <h3>Vận hành &amp; SEO</h3>
+                    <p>Kiểm tra chỉ số sitemap, xoá bộ nhớ đệm và xuất bản chương đến hạn.</p>
                   </div>
                 </Link>
               )}

@@ -1,8 +1,11 @@
 import { sanitizeReturnTo } from "@/lib/permissions";
 import type {
+  AdminAnalyticsOverview,
   AdminAudioList,
   AdminAudioTrack,
+  AdminAuditLogList,
   AdminBulkChapterInput,
+  AdminCachePurgeResult,
   AdminChapter,
   AdminChapterDetail,
   AdminChapterInput,
@@ -11,12 +14,20 @@ import type {
   AdminCommentList,
   AdminCoverUpload,
   AdminDashboardStats,
+  AdminFeedbackItem,
+  AdminFeedbackList,
+  AdminFeedbackUpdateInput,
+  AdminPublishDueResult,
+  AdminSeoStatus,
   AdminStory,
   AdminStoryInput,
   AdminStoryList,
   AdminTaxonomyInput,
   AdminTaxonomyItem,
   AdminTaxonomyList,
+  AdminUserDetail,
+  AdminUserItem,
+  AdminUserList,
   AudioVoice,
   ChapterAudioStatus,
   Taxonomy,
@@ -164,8 +175,8 @@ export async function getAdminStats(): Promise<AdminDashboardStats> {
   return request<AdminDashboardStats>("/v1/admin/stats");
 }
 
-export async function purgeAdminCache(): Promise<{ purged: boolean }> {
-  return csrfRequest<{ purged: boolean }>("/v1/admin/cache/purge", { method: "POST" });
+export async function purgeAdminCache(): Promise<AdminCachePurgeResult> {
+  return csrfRequest<AdminCachePurgeResult>("/v1/admin/cache/purge", { method: "POST" });
 }
 
 export async function getAdminGenres(): Promise<Taxonomy[]> {
@@ -505,4 +516,158 @@ export function getChapterAudioStreamUrl(storySlug: string, chapterSlug: string)
   return `/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters/${encodeURIComponent(
     chapterSlug
   )}/audio/stream`;
+}
+
+// Wave 3: Users & RBAC
+export async function getAdminUsers(
+  params: {
+    q?: string;
+    role?: string;
+    status?: string;
+    page?: number;
+    limit?: number;
+  } = {}
+): Promise<AdminUserList> {
+  const query = new URLSearchParams();
+  if (params.q) query.set("q", params.q);
+  if (params.role) query.set("role", params.role);
+  if (params.status) query.set("status", params.status);
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  const qStr = query.toString();
+  return request<AdminUserList>(`/v1/admin/users${qStr ? `?${qStr}` : ""}`);
+}
+
+export async function getAdminUserDetail(userId: number): Promise<AdminUserDetail> {
+  return request<AdminUserDetail>(`/v1/admin/users/${userId}`);
+}
+
+export async function updateAdminUserRole(
+  userId: number,
+  role: string,
+  reason?: string
+): Promise<AdminUserItem> {
+  return csrfRequest<AdminUserItem>(`/v1/admin/users/${userId}/role`, {
+    method: "PATCH",
+    body: JSON.stringify(reason ? { role, reason } : { role }),
+  });
+}
+
+export async function banAdminUser(
+  userId: number,
+  reason: string
+): Promise<{ user: AdminUserItem; revokedSessions: number }> {
+  return csrfRequest<{ user: AdminUserItem; revokedSessions: number }>(
+    `/v1/admin/users/${userId}/ban`,
+    {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }
+  );
+}
+
+export async function unbanAdminUser(
+  userId: number,
+  reason?: string
+): Promise<AdminUserItem> {
+  return csrfRequest<AdminUserItem>(`/v1/admin/users/${userId}/unban`, {
+    method: "POST",
+    body: JSON.stringify(reason ? { reason } : {}),
+  });
+}
+
+export async function revokeAdminUserSessions(
+  userId: number,
+  reason?: string
+): Promise<{ revokedCount: number }> {
+  return csrfRequest<{ revokedCount: number }>(
+    `/v1/admin/users/${userId}/sessions/revoke`,
+    {
+      method: "POST",
+      body: JSON.stringify(reason ? { reason } : {}),
+    }
+  );
+}
+
+// Wave 3: Feedback
+export async function getAdminFeedback(
+  params: {
+    status?: string;
+    category?: string;
+    reportType?: string;
+    priority?: string;
+    q?: string;
+    page?: number;
+    limit?: number;
+  } = {}
+): Promise<AdminFeedbackList> {
+  const query = new URLSearchParams();
+  if (params.status) query.set("status", params.status);
+  if (params.category) query.set("category", params.category);
+  if (params.reportType) query.set("report_type", params.reportType);
+  if (params.priority) query.set("priority", params.priority);
+  if (params.q) query.set("q", params.q);
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  const qStr = query.toString();
+  return request<AdminFeedbackList>(`/v1/admin/feedback${qStr ? `?${qStr}` : ""}`);
+}
+
+export async function getAdminFeedbackDetail(feedbackId: number): Promise<AdminFeedbackItem> {
+  return request<AdminFeedbackItem>(`/v1/admin/feedback/${feedbackId}`);
+}
+
+export async function updateAdminFeedback(
+  feedbackId: number,
+  input: AdminFeedbackUpdateInput
+): Promise<AdminFeedbackItem> {
+  return csrfRequest<AdminFeedbackItem>(`/v1/admin/feedback/${feedbackId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+// Wave 3: Audit Logs
+export async function getAdminAuditLogs(
+  params: {
+    q?: string;
+    action?: string;
+    resourceType?: string;
+    actorId?: string | number;
+    from?: string;
+    to?: string;
+    page?: number;
+    limit?: number;
+  } = {}
+): Promise<AdminAuditLogList> {
+  const query = new URLSearchParams();
+  if (params.q) query.set("q", params.q);
+  if (params.action) query.set("action", params.action);
+  if (params.resourceType) query.set("resource_type", params.resourceType);
+  if (params.actorId !== undefined && params.actorId !== "") {
+    query.set("actor_id", String(params.actorId));
+  }
+  if (params.from) query.set("from", params.from);
+  if (params.to) query.set("to", params.to);
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  const qStr = query.toString();
+  return request<AdminAuditLogList>(`/v1/admin/logs${qStr ? `?${qStr}` : ""}`);
+}
+
+// Wave 3: Analytics & Operations
+export async function getAdminAnalyticsOverview(
+  days = 14
+): Promise<AdminAnalyticsOverview> {
+  return request<AdminAnalyticsOverview>(`/v1/admin/analytics/overview?days=${days}`);
+}
+
+export async function getAdminSeoStatus(): Promise<AdminSeoStatus> {
+  return request<AdminSeoStatus>("/v1/admin/operations/seo");
+}
+
+export async function publishDueChapters(): Promise<AdminPublishDueResult> {
+  return csrfRequest<AdminPublishDueResult>("/v1/admin/scheduler/publish-due", {
+    method: "POST",
+  });
 }
