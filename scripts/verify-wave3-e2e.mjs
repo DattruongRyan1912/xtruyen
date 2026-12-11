@@ -509,7 +509,7 @@ async function main() {
     })()`);
     await waitFor(
       () => cdp.eval(`(() => {
-        const panel = document.querySelector('[role="dialog"], aside, [data-user-detail]');
+        const panel = document.querySelector('[role="dialog"], [data-user-detail]');
         return Boolean(panel && panel.innerText.includes('target@wave3.local'));
       })()`),
       "user detail & sessions panel open"
@@ -544,9 +544,9 @@ async function main() {
       return false;
     })()`);
     if (!banInRow) {
-      await waitFor(() => cdp.eval(`Boolean(document.querySelector('[role="dialog"], aside, [data-user-detail]'))`), "detail panel for ban");
+      await waitFor(() => cdp.eval(`Boolean(document.querySelector('[role="dialog"], [data-user-detail]'))`), "detail panel for ban");
       await cdp.eval(`(() => {
-        const panel = document.querySelector('[role="dialog"], aside, [data-user-detail]');
+        const panel = document.querySelector('[role="dialog"], [data-user-detail]');
         const btn = Array.from(panel.querySelectorAll('button')).find(b => /khoá|cấm|ban/i.test(b.textContent || '') && !/mở/i.test(b.textContent || ''));
         if (!btn) throw new Error('Ban button not found on target row or detail panel');
         btn.click();
@@ -586,9 +586,9 @@ async function main() {
       return false;
     })()`);
     if (!unbanInRow) {
-      await waitFor(() => cdp.eval(`Boolean(document.querySelector('[role="dialog"], aside, [data-user-detail]'))`), "detail panel for unban");
+      await waitFor(() => cdp.eval(`Boolean(document.querySelector('[role="dialog"], [data-user-detail]'))`), "detail panel for unban");
       await cdp.eval(`(() => {
-        const panel = document.querySelector('[role="dialog"], aside, [data-user-detail]');
+        const panel = document.querySelector('[role="dialog"], [data-user-detail]');
         const btn = Array.from(panel.querySelectorAll('button')).find(b => /mở khoá|bỏ cấm|unban/i.test(b.textContent || ''));
         if (!btn) throw new Error('Unban button not found on target row or detail panel');
         btn.click();
@@ -660,7 +660,7 @@ async function main() {
       },
       body: JSON.stringify({
         email: "reader-fb@wave3.local",
-        category: "content_error",
+        category: "content",
         body: "Lỗi chính tả chương 3 kiểm thử Wave 3",
       }),
     });
@@ -749,7 +749,7 @@ async function main() {
 
     const filterLogsByAction = async (actionValue) => {
       await cdp.eval(`(() => {
-        const input = document.querySelector('#actionFilter, input[name="action"], input[placeholder*="Hành động" i], input[placeholder*="action" i]');
+        const input = document.querySelector('#actionFilter, input[name="action"], input[placeholder*="Hành động" i], input[placeholder*="action" i], input[placeholder*="user.banned" i]');
         const select = document.querySelector('select[name="action"], #actionSelect');
         if (select && Array.from(select.options).some(o => o.value === ${JSON.stringify(actionValue)})) {
           Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, ${JSON.stringify(actionValue)});
