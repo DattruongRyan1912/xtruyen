@@ -405,7 +405,8 @@ cmd_verify() {
     exit 1
   fi
 
-  node -e '
+  local state_meta
+  state_meta="$(node -e '
 const fs = require("node:fs");
 const state = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
 for (const p of state.pids || []) {
@@ -414,7 +415,16 @@ for (const p of state.pids || []) {
     process.exit(1);
   }
 }
-' "$STATE_FILE"
+console.log(`${state.mode || "full"} ${state.httpsEnabled ? "1" : "0"} ${state.ports?.https || ""}`);
+' "$STATE_FILE")"
+  read -r state_mode state_https state_https_port <<< "$state_meta"
+  MODE="$state_mode"
+  if [[ "$HTTPS_ENABLED" != "1" && "$state_https" == "1" ]]; then
+    HTTPS_ENABLED="1"
+    if [[ -n "$state_https_port" ]]; then
+      HTTPS_PORT="$state_https_port"
+    fi
+  fi
 
   local api_base="http://127.0.0.1:${API_PORT}"
   wait_http_ok "$api_base/healthz" "healthz" 10
