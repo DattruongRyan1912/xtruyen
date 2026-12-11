@@ -1,27 +1,45 @@
 import { sanitizeReturnTo } from "@/lib/permissions";
 import type {
+  AdminAudioList,
+  AdminAudioTrack,
   AdminBulkChapterInput,
   AdminChapter,
   AdminChapterDetail,
   AdminChapterInput,
   AdminChapterList,
+  AdminChapterSummary,
   AdminCommentList,
+  AdminCoverUpload,
   AdminDashboardStats,
   AdminStory,
   AdminStoryInput,
   AdminStoryList,
+  AdminTaxonomyInput,
+  AdminTaxonomyItem,
+  AdminTaxonomyList,
+  AudioVoice,
+  ChapterAudioStatus,
   Taxonomy,
+  TaxonomyKind,
   User,
 } from "@/lib/types";
 
 export class AdminApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly details?: Record<string, unknown>;
+
   constructor(
     message: string,
-    readonly status: number,
-    readonly code?: string
+    status: number,
+    code?: string,
+    details?: Record<string, unknown>
   ) {
     super(message);
     this.name = "AdminApiError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
   }
 }
 
@@ -61,11 +79,14 @@ async function request<T>(
     credentials: "include",
   });
 
-  let payload: { data?: T; error?: { code?: string; message?: string } } = {};
+  let payload: {
+    data?: T;
+    error?: { code?: string; message?: string; details?: Record<string, unknown> };
+  } = {};
   try {
     payload = (await response.json()) as {
       data?: T;
-      error?: { code?: string; message?: string };
+      error?: { code?: string; message?: string; details?: Record<string, unknown> };
     };
   } catch {
     // Non-JSON or empty response
@@ -81,13 +102,14 @@ async function request<T>(
     throw new AdminApiError(
       payload.error?.message ?? "Yêu cầu quản trị thất bại",
       response.status,
-      payload.error?.code
+      payload.error?.code,
+      payload.error?.details
     );
   }
   return payload.data;
 }
 
-async function csrfRequest<T>(
+export async function csrfRequest<T>(
   path: string,
   init: RequestInit = {},
   options: RequestOptions = {}
@@ -97,7 +119,10 @@ async function csrfRequest<T>(
   });
   const headers = new Headers(init.headers);
   headers.set("X-CSRF-Token", csrf.csrfToken);
-  if (init.body !== undefined && !headers.has("Content-Type")) {
+  const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
+  if (isFormData) {
+    headers.delete("Content-Type");
+  } else if (init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   return request<T>(path, { ...init, headers }, options);
@@ -149,6 +174,67 @@ export async function getAdminGenres(): Promise<Taxonomy[]> {
 
 export async function getAdminAuthors(): Promise<Taxonomy[]> {
   return request<Taxonomy[]>("/v1/admin/authors");
+}
+
+export async function getAdminTags(): Promise<Taxonomy[]> {
+  return request<Taxonomy[]>("/v1/admin/tags");
+}
+
+// Taxonomy CRUD
+export async function getAdminTaxonomies(
+  kind: TaxonomyKind,
+  params: { q?: string; page?: number; limit?: number } = {}
+): Promise<AdminTaxonomyList> {
+  const query = new URLSearchParams();
+  if (params.q) query.set("q", params.q);
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  const qStr = query.toString();
+  return request<AdminTaxonomyList>(`/v1/admin/taxonomies/${kind}${qStr ? `?${qStr}` : ""}`);
+}
+
+export async function createAdminTaxonomy(
+  kind: TaxonomyKind,
+  input: AdminTaxonomyInput
+): Promise<AdminTaxonomyItem> {
+  return csrfRequest<AdminTaxonomyItem>(`/v1/admin/taxonomies/${kind}`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateAdminTaxonomy(
+  kind: TaxonomyKind,
+  id: string,
+  input: AdminTaxonomyInput
+): Promise<AdminTaxonomyItem> {
+  return csrfRequest<AdminTaxonomyItem>(
+    `/v1/admin/taxonomies/${kind}/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function deleteAdminTaxonomy(
+  kind: TaxonomyKind,
+  id: string
+): Promise<{ deleted?: boolean }> {
+  return csrfRequest<{ deleted?: boolean }>(
+    `/v1/admin/taxonomies/${kind}/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+}
+
+// Media Cover Upload
+export async function uploadAdminCover(file: File): Promise<AdminCoverUpload> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return csrfRequest<AdminCoverUpload>("/v1/admin/media/covers", {
+    method: "POST",
+    body: formData,
+  });
 }
 
 // Stories
@@ -316,4 +402,107 @@ export async function updateAdminCommentStatus(
     method: "PATCH",
     body: JSON.stringify({ status, reason }),
   });
+}
+
+// Scheduled Chapter Publish
+export async function publishChapterNow(
+  storySlug: string,
+  chapterSlug: string
+): Promise<AdminChapterSummary> {
+  return csrfRequest<AdminChapterSummary>(
+    `/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters/${encodeURIComponent(
+      chapterSlug
+    )}/publish-now`,
+    { method: "POST" }
+  );
+}
+
+// Audio & TTS Studio
+export async function getAdminAudioVoices(): Promise<AudioVoice[]> {
+  return request<AudioVoice[]>("/v1/admin/audio/voices");
+}
+
+export async function getAdminAudioTracks(
+  params: {
+    q?: string;
+    storySlug?: string;
+    sourceType?: string;
+    page?: number;
+    limit?: number;
+  } = {}
+): Promise<AdminAudioList> {
+  const query = new URLSearchParams();
+  if (params.q) query.set("q", params.q);
+  if (params.storySlug) query.set("story_slug", params.storySlug);
+  if (params.sourceType) query.set("source_type", params.sourceType);
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  const qStr = query.toString();
+  return request<AdminAudioList>(`/v1/admin/audio${qStr ? `?${qStr}` : ""}`);
+}
+
+export async function getChapterAudio(
+  storySlug: string,
+  chapterSlug: string
+): Promise<ChapterAudioStatus> {
+  return request<ChapterAudioStatus>(
+    `/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters/${encodeURIComponent(
+      chapterSlug
+    )}/audio`
+  );
+}
+
+export async function synthesizeChapterAudio(
+  storySlug: string,
+  chapterSlug: string,
+  input: { voice: string; title?: string }
+): Promise<AdminAudioTrack> {
+  return csrfRequest<AdminAudioTrack>(
+    `/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters/${encodeURIComponent(
+      chapterSlug
+    )}/audio/synthesize`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function uploadChapterAudio(
+  storySlug: string,
+  chapterSlug: string,
+  file: File,
+  meta: { title?: string; voice?: string } = {}
+): Promise<AdminAudioTrack> {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (meta.title?.trim()) formData.append("title", meta.title.trim());
+  if (meta.voice?.trim()) formData.append("voice", meta.voice.trim());
+  return csrfRequest<AdminAudioTrack>(
+    `/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters/${encodeURIComponent(
+      chapterSlug
+    )}/audio/upload`,
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+}
+
+export async function deleteChapterAudio(
+  storySlug: string,
+  chapterSlug: string
+): Promise<{ deleted: boolean }> {
+  return csrfRequest<{ deleted: boolean }>(
+    `/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters/${encodeURIComponent(
+      chapterSlug
+    )}/audio`,
+    { method: "DELETE" }
+  );
+}
+
+export function getChapterAudioStreamUrl(storySlug: string, chapterSlug: string): string {
+  return `/v1/admin/stories/${encodeURIComponent(storySlug)}/chapters/${encodeURIComponent(
+    chapterSlug
+  )}/audio/stream`;
 }

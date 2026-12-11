@@ -5,12 +5,15 @@ import { use, useEffect, useState } from "react";
 import {
   getAdminGenres,
   getAdminStory,
+  getAdminTags,
   publicWebBase,
   updateAdminStory,
 } from "@/lib/api";
 import { canManageStories, canPublishOrDeleteStories } from "@/lib/permissions";
 import type { AdminStory, AdminStoryInput, Taxonomy } from "@/lib/types";
+import { isValidCoverUrl } from "@/lib/wave2-helpers";
 import { useAdminUser } from "@/components/auth-guard";
+import { CoverUploader } from "@/components/cover-uploader";
 import { useToast } from "@/components/toast-region";
 
 export default function EditStoryPage({
@@ -27,6 +30,7 @@ export default function EditStoryPage({
 
   const [story, setStory] = useState<AdminStory | null>(null);
   const [genresList, setGenresList] = useState<Taxonomy[]>([]);
+  const [tagsList, setTagsList] = useState<Taxonomy[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState("");
@@ -39,6 +43,8 @@ export default function EditStoryPage({
   const [coverUrl, setCoverUrl] = useState("");
   const [coverAlt, setCoverAlt] = useState("");
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [customTagsInput, setCustomTagsInput] = useState("");
   const [status, setStatus] = useState<"ongoing" | "completed" | "paused">("ongoing");
   const [visibility, setVisibility] = useState<"public" | "draft" | "hidden">("public");
   const [featured, setFeatured] = useState(false);
@@ -50,10 +56,15 @@ export default function EditStoryPage({
       setLoading(false);
       return;
     }
-    Promise.all([getAdminStory(slug), getAdminGenres().catch(() => [])])
-      .then(([s, gList]) => {
+    Promise.all([
+      getAdminStory(slug),
+      getAdminGenres().catch(() => []),
+      getAdminTags().catch(() => []),
+    ])
+      .then(([s, gList, tList]) => {
         setStory(s);
         setGenresList(gList);
+        setTagsList(tList);
         setTitle(s.title);
         setAlternativeTitle(s.alternativeTitle || "");
         setAuthorName(s.author || "");
@@ -61,6 +72,13 @@ export default function EditStoryPage({
         setCoverUrl(s.coverUrl || "");
         setCoverAlt(s.coverAlt || "");
         setSelectedGenres((s.genres || []).map((g) => g.slug));
+        const normalizedTags = (s.tags || [])
+          .map((t) => (typeof t === "string" ? t : t.slug || t.name))
+          .filter(Boolean);
+        const knownTagSlugs = new Set(tList.map((t) => t.slug));
+        setSelectedTags(normalizedTags.filter((t) => knownTagSlugs.has(t)));
+        const unknownTags = normalizedTags.filter((t) => !knownTagSlugs.has(t));
+        setCustomTagsInput(unknownTags.join(", "));
         const normalizedStatus =
           s.status === "hiatus"
             ? "paused"
@@ -95,10 +113,29 @@ export default function EditStoryPage({
     );
   };
 
+  const handleTagToggle = (tagSlug: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tagSlug) ? prev.filter((item) => item !== tagSlug) : [...prev, tagSlug]
+    );
+  };
+
+  const mergedTags = (): string[] => {
+    const extras = customTagsInput
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    return Array.from(new Set([...selectedTags, ...extras]));
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!title.trim()) {
       setError("Vui lòng nhập tên truyện.");
+      return;
+    }
+    const trimmedCoverUrl = coverUrl.trim();
+    if (trimmedCoverUrl && !isValidCoverUrl(trimmedCoverUrl)) {
+      setError("Đường dẫn ảnh bìa không hợp lệ (chỉ chấp nhận /v1/media/covers/... hoặc http(s)://).");
       return;
     }
 
@@ -113,9 +150,10 @@ export default function EditStoryPage({
         alternativeTitle: alternativeTitle.trim(),
         authorName: authorName.trim() || "Khuyết danh",
         description: description.trim(),
-        coverUrl: coverUrl.trim(),
+        coverUrl: trimmedCoverUrl,
         coverAlt: coverAlt.trim() || title.trim(),
         genres: selectedGenres,
+        tags: mergedTags(),
         status,
         visibility: effectiveVisibility,
         featured,
@@ -231,7 +269,7 @@ export default function EditStoryPage({
             />
           </div>
 
-          <div className="field">
+          <div className="field form-full">
             <label htmlFor="authorName" className="field-label">
               Tác giả
             </label>
@@ -244,18 +282,13 @@ export default function EditStoryPage({
             />
           </div>
 
-          <div className="field">
-            <label htmlFor="coverUrl" className="field-label">
-              Ảnh bìa URL
-            </label>
-            <input
-              id="coverUrl"
-              type="url"
-              className="input"
-              value={coverUrl}
-              onChange={(event) => setCoverUrl(event.target.value)}
-            />
-          </div>
+          <CoverUploader
+            coverUrl={coverUrl}
+            coverAlt={coverAlt}
+            onCoverUrlChange={setCoverUrl}
+            onCoverAltChange={setCoverAlt}
+            disabled={saving}
+          />
 
           <div className="field form-full">
             <label htmlFor="description" className="field-label">
@@ -283,6 +316,39 @@ export default function EditStoryPage({
                   <span>{genre.name}</span>
                 </label>
               ))}
+            </div>
+          </div>
+
+          <div className="field form-full">
+            <span className="field-label">Thẻ nội dung (Tags)</span>
+            <div className="tag-picker">
+              {tagsList.length > 0 && (
+                <div className="genre-grid">
+                  {tagsList.map((tag) => (
+                    <label key={tag.id || tag.slug} className="checkbox-item">
+                      <input
+                        type="checkbox"
+                        checked={selectedTags.includes(tag.slug)}
+                        onChange={() => handleTagToggle(tag.slug)}
+                      />
+                      <span>{tag.name}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              <div>
+                <label htmlFor="customTagsInput" className="field-label">
+                  Thêm thẻ tuỳ chỉnh (phân tách bằng dấu phẩy)
+                </label>
+                <input
+                  id="customTagsInput"
+                  type="text"
+                  className="input"
+                  value={customTagsInput}
+                  onChange={(event) => setCustomTagsInput(event.target.value)}
+                  placeholder="Ví dụ: he-thong, xuyen-khong, audio"
+                />
+              </div>
             </div>
           </div>
 

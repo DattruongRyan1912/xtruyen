@@ -4,8 +4,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useEffect, useState } from "react";
 import { createAdminChapter, getAdminStory } from "@/lib/api";
-import { canManageStories, canPublishOrDeleteStories } from "@/lib/permissions";
+import {
+  canManageStories,
+  canPublishOrDeleteStories,
+  canScheduleChapter,
+} from "@/lib/permissions";
 import type { AdminChapterInput, AdminStory } from "@/lib/types";
+import { isFutureSchedule, toUtcIsoFromLocalInput } from "@/lib/wave2-helpers";
 import { useAdminUser } from "@/components/auth-guard";
 import { useToast } from "@/components/toast-region";
 
@@ -27,6 +32,7 @@ export default function NewChapterPage({
 
   const allowManage = canManageStories(user.role);
   const allowPublish = canPublishOrDeleteStories(user.role);
+  const allowSchedule = canScheduleChapter(user.role);
 
   const [story, setStory] = useState<AdminStory | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,6 +46,7 @@ export default function NewChapterPage({
   const [visibility, setVisibility] = useState<"public" | "draft" | "hidden">(
     allowPublish ? "public" : "draft"
   );
+  const [scheduledLocal, setScheduledLocal] = useState("");
 
   useEffect(() => {
     if (!allowPublish && visibility !== "draft") {
@@ -103,6 +110,16 @@ export default function NewChapterPage({
     const requestedVisibility = customVisibility || visibility;
     const finalVis = allowPublish ? requestedVisibility : "draft";
 
+    let scheduledPublishAt: string | null = null;
+    if (finalVis === "draft" && allowSchedule && scheduledLocal.trim()) {
+      const iso = toUtcIsoFromLocalInput(scheduledLocal);
+      if (!iso || !isFutureSchedule(iso)) {
+        setError("Thời gian hẹn giờ xuất bản phải nằm trong tương lai.");
+        return;
+      }
+      scheduledPublishAt = iso;
+    }
+
     try {
       setSaving(true);
       setError(null);
@@ -113,6 +130,7 @@ export default function NewChapterPage({
         content: content.trim(),
         wordCount: countWords(content),
         visibility: finalVis,
+        scheduledPublishAt,
       };
       await createAdminChapter(slug, payload);
       toast.success(`Đã tạo chương "${payload.title}".`);
@@ -253,6 +271,40 @@ export default function NewChapterPage({
               </p>
             )}
           </div>
+
+          {visibility === "draft" && (
+            <div className="field">
+              <label htmlFor="scheduledPublishAt" className="field-label">
+                Hẹn giờ xuất bản (Tuỳ chọn)
+              </label>
+              <div className="schedule-panel">
+                <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+                  <input
+                    id="scheduledPublishAt"
+                    type="datetime-local"
+                    className="input"
+                    disabled={!allowSchedule || saving}
+                    value={scheduledLocal}
+                    onChange={(event) => setScheduledLocal(event.target.value)}
+                  />
+                  {allowSchedule && scheduledLocal && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setScheduledLocal("")}
+                    >
+                      Xoá lịch
+                    </button>
+                  )}
+                </div>
+                <p className="field-hint">
+                  {allowSchedule
+                    ? "Giờ địa phương (sẽ tự quy đổi sang UTC khi lưu). Chỉ áp dụng khi lưu Bản nháp."
+                    : "Chỉ Quản trị viên mới có quyền hẹn giờ tự động xuất bản chương."}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="form-footer">
