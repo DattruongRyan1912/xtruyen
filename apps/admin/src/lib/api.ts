@@ -59,8 +59,34 @@ const apiBase = () =>
     ? process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"
     : "";
 
-export const publicWebBase = () =>
-  process.env.NEXT_PUBLIC_WEB_URL ?? "http://localhost:6300";
+export const publicWebBase = (): string => {
+  const explicit = process.env.NEXT_PUBLIC_WEB_URL?.trim();
+  if (explicit) return explicit.replace(/\/+$/, "");
+
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (siteUrl) {
+    try {
+      const parsed = new URL(siteUrl);
+      if (parsed.hostname.startsWith("admin.")) {
+        return `${parsed.protocol}//${parsed.hostname.slice("admin.".length)}${parsed.port ? `:${parsed.port}` : ""}`;
+      }
+    } catch {
+      // Ignore invalid URL and continue to runtime fallback
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    const { protocol, hostname } = window.location;
+    if (hostname.startsWith("admin.")) {
+      return `${protocol}//${hostname.slice("admin.".length)}`;
+    }
+    if (hostname !== "localhost" && hostname !== "127.0.0.1") {
+      return `${protocol}//${hostname}`;
+    }
+  }
+
+  return "http://localhost:6300";
+};
 
 export function buildLoginRedirectUrl(currentPath?: string | null): string {
   const safeTarget = sanitizeReturnTo(currentPath, "/admin");

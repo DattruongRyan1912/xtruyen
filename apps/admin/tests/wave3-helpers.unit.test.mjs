@@ -256,4 +256,26 @@ describe("NovellaThai Studio Wave 3 helpers & RBAC policies", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("publicWebBase resolves explicit NEXT_PUBLIC_WEB_URL, strips admin. from NEXT_PUBLIC_SITE_URL, and avoids localhost in production", () => {
+    const prevWeb = process.env.NEXT_PUBLIC_WEB_URL;
+    const prevSite = process.env.NEXT_PUBLIC_SITE_URL;
+    try {
+      process.env.NEXT_PUBLIC_WEB_URL = "https://novellathai.com/";
+      process.env.NEXT_PUBLIC_SITE_URL = "https://admin.novellathai.com";
+      assert.equal(api.publicWebBase(), "https://novellathai.com");
+
+      delete process.env.NEXT_PUBLIC_WEB_URL;
+      process.env.NEXT_PUBLIC_SITE_URL = "https://admin.novellathai.com";
+      assert.equal(api.publicWebBase(), "https://novellathai.com");
+
+      delete process.env.NEXT_PUBLIC_SITE_URL;
+      assert.equal(api.publicWebBase(), "http://localhost:6300");
+    } finally {
+      if (prevWeb === undefined) delete process.env.NEXT_PUBLIC_WEB_URL;
+      else process.env.NEXT_PUBLIC_WEB_URL = prevWeb;
+      if (prevSite === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
+      else process.env.NEXT_PUBLIC_SITE_URL = prevSite;
+    }
+  });
 });

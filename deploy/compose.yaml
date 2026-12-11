@@ -59,8 +59,8 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.web
       args:
-        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://novellathai.com}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://novellathai.com}
         API_INTERNAL_URL: http://api:6080
     restart: unless-stopped
     env_file:
@@ -68,8 +68,8 @@ services:
         required: false
     environment:
       API_INTERNAL_URL: http://api:6080
-      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://novellathai.com}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://novellathai.com}
     depends_on:
       - api
     ports:
@@ -82,6 +82,7 @@ services:
       args:
         NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_ADMIN_URL:-https://admin.novellathai.com}
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://novellathai.com}
+        NEXT_PUBLIC_WEB_URL: ${NEXT_PUBLIC_WEB_URL:-${NEXT_PUBLIC_SITE_URL:-https://novellathai.com}}
         API_INTERNAL_URL: http://api:6080
     restart: unless-stopped
     env_file:
@@ -91,6 +92,7 @@ services:
       API_INTERNAL_URL: http://api:6080
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_ADMIN_URL:-https://admin.novellathai.com}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://novellathai.com}
+      NEXT_PUBLIC_WEB_URL: ${NEXT_PUBLIC_WEB_URL:-${NEXT_PUBLIC_SITE_URL:-https://novellathai.com}}
     depends_on:
       - api
     ports:
