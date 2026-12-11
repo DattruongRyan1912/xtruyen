@@ -363,14 +363,14 @@ export function ReaderNarration({
               <Icon name="book-open" size={15} /> เลื่อนตามอัตโนมัติ
             </button>
           </div>
-          <p
+          <div
             className={state === "error" ? "reader-tts-status reader-tts-status-error" : "reader-tts-status"}
             aria-live="polite"
             style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "0.55rem" }}
           >
             <AudioWave isPlaying={state === "playing"} size="sm" />
             <span>{statusLabel}</span>
-          </p>
+          </div>
         </aside>
       ) : null}
     </>

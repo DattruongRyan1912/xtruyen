@@ -300,11 +300,12 @@ export function Header() {
     <>
       <header className="site-header">
         <div className="shell header-inner">
-          <Link className="brand" href={routes.home()} aria-label="NovellaThai หน้าแรก">
+          <Link className="brand" href={routes.home()}>
             <span className="brand-mark" aria-hidden="true">
               N
             </span>
             <span className="brand-name">NovellaThai</span>
+            <span className="sr-only"> หน้าแรก</span>
           </Link>
 
           <nav className="main-nav" aria-label="เมนูหลัก">

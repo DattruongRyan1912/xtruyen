@@ -349,14 +349,14 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
         </label>
       </div>
       <div className="audio-status-row">
-        <p
+        <div
           className={state === "error" ? "audio-status audio-status-error" : "audio-status audio-status-" + state}
           role="status"
           style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem" }}
         >
           <AudioWave isPlaying={state === "playing"} size="sm" />
           <span>{sleepNotice || stateLabel}</span>
-        </p>
+        </div>
         {state === "error" ? (
           <button type="button" className="quick-filter-chip audio-retry-button" onClick={retryPlayback}>
             ลองเล่นใหม่

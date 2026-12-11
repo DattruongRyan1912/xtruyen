@@ -2888,22 +2888,17 @@ main,
 }
 
 .ambient-guides {
+  display: none;
   position: absolute;
   top: 0;
   bottom: 0;
   left: 50%;
   width: min(calc(100% - 3rem), var(--max-width));
   transform: translateX(-50%);
-  border-right: 1px solid color-mix(in srgb, var(--divider) 46%, transparent);
-  border-left: 1px solid color-mix(in srgb, var(--divider) 46%, transparent);
 }
 
 .ambient-guide-tick {
-  position: absolute;
-  top: 5.5rem;
-  width: 10px;
-  height: 1px;
-  background: color-mix(in srgb, var(--accent) 42%, var(--divider));
+  display: none;
 }
 
 .ambient-guide-tick-left {
@@ -2919,17 +2914,17 @@ main,
   position: absolute;
   inset: 0;
   color: var(--accent);
-  opacity: 0.11;
+  opacity: 0;
   animation: none;
 }
 
 :root[data-theme="dark"] .ambient-arcs {
-  opacity: 0.13;
+  opacity: 0;
 }
 
 @media (min-width: 1280px) {
   .ambient-arcs {
-    display: block;
+    display: none;
   }
 }
 

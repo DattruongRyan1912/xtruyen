@@ -108,7 +108,7 @@ export function BookCover({
         <>
           <span className="book-cover-spine" aria-hidden="true" />
           <CoverMotifArt motif={motif} />
-          <div className="book-cover-frame">
+          <div className="book-cover-frame" aria-hidden="true">
             <span className="book-cover-kicker">{kicker}</span>
             <strong>{story.title}</strong>
             <span className="book-cover-author">{story.author?.name || "ไม่ระบุผู้แต่ง"}</span>
