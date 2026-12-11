@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const localAxePath = path.resolve(__dirname, "../../../node_modules/.pnpm/axe-core@4.14.1/node_modules/axe-core/axe.min.js");
+const axeBundlePath = fs.existsSync(localAxePath) ? localAxePath : require.resolve("axe-core/axe.min.js");
+const SCREENSHOT_DIR = process.env.WAVE1_SCREENSHOT_DIR || "";
 const BASE_URL = process.env.PORTAL_BASE_URL || "http://127.0.0.1:6300";
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
@@ -25,7 +32,15 @@ class CDPClient {
     this.nextId = 1;
     this.pending = new Map();
     this.events = [];
+    this.eventListeners = [];
     this.ws = null;
+  }
+
+  onEvent(fn) {
+    this.eventListeners.push(fn);
+    return () => {
+      this.eventListeners = this.eventListeners.filter((item) => item !== fn);
+    };
   }
 
   async connect() {
@@ -43,6 +58,7 @@ class CDPClient {
         else resolve(msg.result);
       } else if (msg.method) {
         this.events.push(msg);
+        for (const fn of this.eventListeners) fn(msg);
       }
     });
   }
@@ -186,6 +202,52 @@ async function setViewport(cdp, width, height) {
     mobile: width < 768,
   });
   await wait(180);
+}
+
+async function captureScreenshot(cdp, filename) {
+  if (!SCREENSHOT_DIR) return;
+  fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
+  fs.writeFileSync(path.join(SCREENSHOT_DIR, filename), Buffer.from(data, "base64"));
+}
+
+async function clickTrusted(cdp, selector) {
+  const box = await cdp.evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return null;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, disabled: Boolean(el.disabled) };
+  })()`);
+  assert.ok(box && !box.disabled, `Expected clickable element for ${selector}: ${JSON.stringify(box)}`);
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.x, y: box.y, button: "none", clickCount: 0 });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", clickCount: 1 });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", clickCount: 1 });
+}
+
+async function runAxeAudit(cdp, label) {
+  const axeSource = fs.readFileSync(axeBundlePath, "utf8");
+  const result = await cdp.evaluate(`(async () => {
+    if (!window.axe) {
+      eval(${JSON.stringify(axeSource)});
+    }
+    const res = await window.axe.run(document, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] }
+    });
+    return {
+      violations: res.violations.map((v) => ({
+        id: v.id,
+        impact: v.impact,
+        description: v.description,
+        nodes: v.nodes.slice(0, 3).map((n) => n.html)
+      }))
+    };
+  })()`);
+  assert.equal(
+    result.violations.length,
+    0,
+    `Axe WCAG 2A/2AA violations on ${label}: ${JSON.stringify(result.violations, null, 2)}`
+  );
 }
 
 async function checkWcagContrast(cdp) {
@@ -343,10 +405,12 @@ async function runTests() {
     assert.ok(emptySearchText.includes("ไม่พบนิยายที่ตรงกับเงื่อนไข"), "Empty search must render Thai empty state copy");
     console.log("PASS A01-A04 (All public routes across 1440/768/390, th-TH, 0 Vietnamese UI leaks, search hit/empty state, 0 overflow, 0 errors)");
 
-    // 3. Light/Dark WCAG AA + dLayout === 0 on /truyen/
+    // 3. Light/Dark WCAG AA + dLayout === 0 + strict axe-core WCAG 2A/2AA on public routes
     await setViewport(cdp, 1440, 900);
     await navigateAndWait(cdp, `${BASE_URL}/truyen/`);
     await cdp.evaluate("document.fonts.ready");
+    await captureScreenshot(cdp, "web-catalog-1440.png");
+    await runAxeAudit(cdp, "/truyen/ (light)");
     await cdp.evaluate("window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' })");
     await wait(100);
     await cdp.evaluate("window.scrollTo({ top: 0, behavior: 'instant' })");
@@ -368,21 +432,35 @@ async function runTests() {
     const darkWcag = await checkWcagContrast(cdp);
     assert.notEqual(darkWcag.theme, lightWcag.theme);
     assert.ok(darkWcag.textContrast >= 4.5 && darkWcag.mutedContrast >= 4.5, `WCAG AA failed in ${darkWcag.theme}: ${JSON.stringify(darkWcag)}`);
+    await runAxeAudit(cdp, "/truyen/ (dark)");
     await cdp.evaluate(`document.querySelector('.theme-toggle')?.click()`);
     await wait(550);
-    console.log("PASS WCAG AA Light/Dark + dLayout === 0");
+    await setViewport(cdp, 390, 844);
+    await wait(150);
+    await captureScreenshot(cdp, "web-catalog-390.png");
+    await setViewport(cdp, 1440, 900);
+    console.log("PASS WCAG AA Light/Dark + dLayout === 0 + axe-core (/truyen/)");
+
+    // Axe WCAG 2A/2AA audit on Home, Audio catalog, Account, and Feedback
+    for (const axeRoute of ["/", "/audio/", "/account/", "/feedback/"]) {
+      await navigateAndWait(cdp, `${BASE_URL}${axeRoute}`);
+      await runAxeAudit(cdp, axeRoute);
+    }
 
     // 4. Story detail JSON-LD (Book + BreadcrumbList), A05 Audio Player, A09 Reader
     await navigateAndWait(cdp, `${BASE_URL}/audio/`);
     const firstAudioStoryHref = await cdp.evaluate(`document.querySelector('a[href^="/truyen/"]')?.getAttribute('href') || ''`);
     const audioTargetHref = firstAudioStoryHref || storyHref;
     await navigateAndWait(cdp, `${BASE_URL}${audioTargetHref}`);
+    await runAxeAudit(cdp, `story detail ${audioTargetHref}`);
     const storyData = await cdp.evaluate(`(() => {
       const ld = Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((s) => JSON.parse(s.textContent || '{}'));
-      const firstChapterHref = document.querySelector('.chapter-row')?.getAttribute('href') || '';
+      const chapterHrefs = Array.from(document.querySelectorAll('.chapter-row')).map((a) => a.getAttribute('href') || '').filter(Boolean);
+      const firstChapterHref = chapterHrefs[0] || '';
+      const latestActionHref = document.querySelector('.detail-actions a:nth-child(2)')?.getAttribute('href') || '';
       const hasAudioPlayer = Boolean(document.querySelector('.audio-player'));
       const h1Title = document.querySelector('h1')?.textContent?.trim() || '';
-      return { ld, firstChapterHref, hasAudioPlayer, h1Title };
+      return { ld, firstChapterHref, latestActionHref, chapterCount: chapterHrefs.length, hasAudioPlayer, h1Title };
     })()`);
     const bookLd = storyData.ld.find((x) => x["@type"] === "Book");
     assert.ok(bookLd, "Story page must emit Book JSON-LD");
@@ -390,71 +468,204 @@ async function runTests() {
     assert.ok(storyData.ld.some((x) => x["@type"] === "BreadcrumbList"), "Story page must emit BreadcrumbList JSON-LD");
     assert.equal(storyData.hasAudioPlayer, true, "Audio story page must render .audio-player");
 
-    // A05 Behavioral Audio Player check: voice switch updates stream URL, play transitions state, skip/seek works
+    // A05 Behavioral Audio Player check: real playback -> playing -> seek time delta -> pause -> speed -> sleep timer -> next/prev track -> error & retry
     const audioInit = await cdp.evaluate(`(() => {
       const playBtn = document.querySelector('.audio-main-button');
       const selects = Array.from(document.querySelectorAll('.audio-player select'));
       const audioEl = document.querySelector('.audio-element');
       const rangeEl = document.querySelector('.audio-progress');
+      const prevBtn = document.querySelector('button[aria-label="ตอนก่อนหน้า"]');
+      const nextBtn = document.querySelector('button[aria-label="ตอนถัดไป"]');
       return {
         hasPlay: Boolean(playBtn),
         selectCount: selects.length,
         srcBefore: audioEl?.getAttribute('src') || '',
         hasRange: Boolean(rangeEl),
+        prevDisabled: Boolean(prevBtn?.disabled),
+        nextDisabled: Boolean(nextBtn?.disabled),
+        chapterSlug: document.querySelector('.audio-player')?.getAttribute('data-chapter-slug') || '',
       };
     })()`);
     assert.equal(audioInit.hasPlay, true);
-    assert.ok(audioInit.selectCount >= 2, "AudioPlayer must render chapter and voice selects");
+    assert.ok(audioInit.selectCount >= 4, `AudioPlayer must render chapter, voice, speed, and sleep timer selects (got ${audioInit.selectCount})`);
     assert.equal(audioInit.hasRange, true, "AudioPlayer must render progress range input");
+    assert.equal(audioInit.prevDisabled, true, "Previous track button must be disabled on first chapter");
+    assert.equal(audioInit.nextDisabled, false, "Next track button must be enabled when multiple tracks exist");
+
+    // Speed & Sleep timer + cancellation checks
     await cdp.evaluate(`(() => {
-      const voiceSelect = document.querySelectorAll('.audio-player select')[1];
+      const selects = Array.from(document.querySelectorAll('.audio-player select'));
+      const voiceSelect = selects[1];
       voiceSelect.value = 'th-TH-PremwadeeNeural';
       voiceSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      document.querySelector('.audio-main-button')?.click();
+      const speedSelect = document.querySelector('select[aria-label="ความเร็วเสียง"]');
+      speedSelect.value = '1.5';
+      speedSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      const sleepSelect = document.querySelector('select[aria-label="ตั้งเวลาปิด"]');
+      sleepSelect.value = '15';
+      sleepSelect.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
-    await wait(250);
-    const audioInteractive = await cdp.evaluate(`(() => {
-      const audioEl = document.querySelector('.audio-element');
-      const statusText = document.querySelector('.audio-status')?.textContent || '';
-      const statusClass = document.querySelector('.audio-status')?.className || '';
-      const skipFwd = document.querySelector('button[aria-label="กรอไปข้างหน้า 15 วินาที"]');
-      skipFwd?.click();
-      return {
-        srcAfter: audioEl?.getAttribute('src') || '',
-        statusText,
-        statusClass,
-      };
-    })()`);
-    assert.ok(
-      audioInteractive.srcAfter !== audioInit.srcBefore || audioInteractive.srcAfter.includes("th-TH-PremwadeeNeural"),
-      `Voice switch must update audio src (${audioInteractive.srcAfter})`
-    );
-    assert.ok(
-      /loading|playing/.test(audioInteractive.statusClass) && /[\u0E00-\u0E7F]/.test(audioInteractive.statusText),
-      `Clicking Play must transition audio status (${audioInteractive.statusClass}: ${audioInteractive.statusText})`
-    );
-    console.log("PASS A05 (AudioPlayer controls, voice switch, state transition)");
+    await wait(120);
+    const timerActive = await cdp.evaluate(`(() => ({
+      remainingText: document.querySelector('.audio-sleep-remaining')?.textContent || '',
+      playbackRate: document.querySelector('.audio-element')?.playbackRate || 0,
+      srcAfterVoice: document.querySelector('.audio-element')?.getAttribute('src') || '',
+    }))()`);
+    assert.ok(timerActive.remainingText.includes("15:00") || /\d+:\d{2}/.test(timerActive.remainingText), `Sleep timer must display countdown, got: ${timerActive.remainingText}`);
+    assert.equal(timerActive.playbackRate, 1.5, `Speed selector must update playbackRate to 1.5, got: ${timerActive.playbackRate}`);
+    assert.ok(timerActive.srcAfterVoice.includes("th-TH-PremwadeeNeural"), `Voice switch must update audio src (${timerActive.srcAfterVoice})`);
+    await cdp.evaluate(`document.querySelector('.audio-sleep-cancel')?.click()`);
+    await wait(80);
+    assert.equal(await cdp.evaluate(`Boolean(document.querySelector('.audio-sleep-remaining'))`), false, "Cancelling sleep timer must hide countdown");
 
-    // A09 Real Reader: non-conditional check on multi-chapter story, settings persistence, Next -> Prev + boundary controls
+    // Start real playback -> click via trusted CDP pointer event & wait for genuine playing state + advancing currentTime
+    await clickTrusted(cdp, ".audio-main-button");
+    let playingState = null;
+    for (let i = 0; i < 40; i++) {
+      playingState = await cdp.evaluate(`(() => {
+        const audio = document.querySelector('.audio-element');
+        const status = document.querySelector('.audio-status');
+        return {
+          paused: audio?.paused ?? true,
+          readyState: audio?.readyState ?? 0,
+          currentTime: audio?.currentTime ?? 0,
+          duration: audio?.duration ?? 0,
+          statusClass: status?.className || '',
+          statusText: status?.textContent || '',
+        };
+      })()`);
+      if (!playingState.paused && playingState.currentTime > 0.05 && playingState.statusClass.includes("audio-status-playing")) {
+        break;
+      }
+      await wait(150);
+    }
+    assert.equal(playingState?.paused, false, `Audio must transition out of paused into real playback: ${JSON.stringify(playingState)}`);
+    assert.ok(playingState.statusClass.includes("audio-status-playing"), `Audio UI must reach audio-status-playing (not loading): ${JSON.stringify(playingState)}`);
+    assert.ok(playingState.currentTime > 0.05, `Audio currentTime must advance during playback: ${playingState?.currentTime}`);
+
+    // Seek forward +15s and verify currentTime actually jumps
+    const timeBeforeSkip = await cdp.evaluate(`document.querySelector('.audio-element')?.currentTime || 0`);
+    await cdp.evaluate(`document.querySelector('button[aria-label="กรอไปข้างหน้า 15 วินาที"]')?.click()`);
+    await wait(200);
+    const timeAfterSkip = await cdp.evaluate(`document.querySelector('.audio-element')?.currentTime || 0`);
+    assert.ok(
+      timeAfterSkip >= timeBeforeSkip + 10,
+      `Forward +15s skip must increase currentTime (${timeBeforeSkip} -> ${timeAfterSkip})`
+    );
+
+    // Pause -> verify paused state
+    await cdp.evaluate(`document.querySelector('.audio-main-button')?.click()`);
+    await wait(150);
+    const pausedState = await cdp.evaluate(`({
+      paused: document.querySelector('.audio-element')?.paused ?? false,
+      statusClass: document.querySelector('.audio-status')?.className || '',
+    })`);
+    assert.equal(pausedState.paused, true, "Clicking Pause must pause <audio>");
+    assert.ok(pausedState.statusClass.includes("audio-status-paused"), `Status must update to paused, got: ${pausedState.statusClass}`);
+
+    // Next -> Previous chapter track switching
+    await cdp.evaluate(`document.querySelector('button[aria-label="ตอนถัดไป"]')?.click()`);
+    await wait(150);
+    const nextTrackSlug = await cdp.evaluate(`document.querySelector('.audio-player')?.getAttribute('data-chapter-slug') || ''`);
+    assert.notEqual(nextTrackSlug, audioInit.chapterSlug, `Next track must change active chapter slug (${audioInit.chapterSlug} -> ${nextTrackSlug})`);
+    await cdp.evaluate(`document.querySelector('button[aria-label="ตอนก่อนหน้า"]')?.click()`);
+    await wait(150);
+    const prevTrackSlug = await cdp.evaluate(`document.querySelector('.audio-player')?.getAttribute('data-chapter-slug') || ''`);
+    assert.equal(prevTrackSlug, audioInit.chapterSlug, "Previous track must return to first chapter slug");
+
+    // Media error -> visible error + retry control -> clear intercept -> click retry -> recovers playback without resetting chapter
+    let failAudioFetch = true;
+    const detachAudioFetch = cdp.onEvent((msg) => {
+      if (msg.method === "Fetch.requestPaused" && failAudioFetch) {
+        void cdp.send("Fetch.fulfillRequest", {
+          requestId: msg.params.requestId,
+          responseCode: 404,
+          responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+          body: Buffer.from('{"error":{"code":"AUDIO_NOT_FOUND"}}').toString("base64"),
+        }).catch(() => undefined);
+      } else if (msg.method === "Fetch.requestPaused") {
+        void cdp.send("Fetch.continueRequest", { requestId: msg.params.requestId }).catch(() => undefined);
+      }
+    });
+    try {
+      await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/v1/audio/*" }] });
+      await cdp.evaluate(`(() => {
+        const voiceSelect = document.querySelectorAll('.audio-player select')[1];
+        voiceSelect.value = 'vi-VN-NamMinhNeural';
+        voiceSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      let errUi = { hasErrorClass: false, hasRetry: false, chapterSlug: "" };
+      for (let i = 0; i < 40; i++) {
+        errUi = await cdp.evaluate(`({
+          hasErrorClass: (document.querySelector('.audio-status')?.className || '').includes('audio-status-error'),
+          hasRetry: Boolean(document.querySelector('.audio-retry-button')),
+          chapterSlug: document.querySelector('.audio-player')?.getAttribute('data-chapter-slug') || '',
+        })`);
+        if (errUi.hasErrorClass && errUi.hasRetry) break;
+        await wait(150);
+      }
+      assert.equal(errUi.hasErrorClass, true, "Audio 404 failure must show .audio-status-error");
+      assert.equal(errUi.hasRetry, true, "Audio error state must expose manual Retry button");
+      assert.equal(errUi.chapterSlug, audioInit.chapterSlug, "Audio error must never silently reset selected chapter");
+
+      failAudioFetch = false;
+      await cdp.send("Fetch.disable");
+      await cdp.evaluate(`document.querySelector('.audio-retry-button')?.click()`);
+      let recovered = false;
+      for (let i = 0; i < 40; i++) {
+        recovered = await cdp.evaluate(`(() => {
+          const audio = document.querySelector('.audio-element');
+          const status = document.querySelector('.audio-status')?.className || '';
+          return Boolean(audio && !audio.paused && status.includes('audio-status-playing'));
+        })()`);
+        if (recovered) break;
+        await wait(150);
+      }
+      assert.equal(recovered, true, "Clicking Audio Retry after clearing network error must recover playback");
+      await cdp.evaluate(`document.querySelector('.audio-main-button')?.click()`);
+    } finally {
+      detachAudioFetch();
+      await cdp.send("Fetch.disable").catch(() => undefined);
+    }
+    console.log("PASS A05 (AudioPlayer real playback, pause, seek, speed, sleep timer, next/prev, error/retry)");
+
+    // A09 Real Reader: click navigation from Story Detail, content replacement, settings persistence, Next/Prev clicks + first/last boundary checks
     assert.ok(storyData.firstChapterHref.length > 0, "Story must have chapters for A09 reader test");
-    await navigateAndWait(cdp, `${BASE_URL}${storyData.firstChapterHref}`);
+    await cdp.evaluate(`document.querySelector('.chapter-row')?.click()`);
+    for (let i = 0; i < 30; i++) {
+      const onCh1 = await cdp.evaluate(`window.location.pathname.includes(${JSON.stringify(storyData.firstChapterHref.replace(/\/$/, ''))})`);
+      if (onCh1) break;
+      await wait(150);
+    }
+    await wait(250);
+    await runAxeAudit(cdp, "reader chapter 1");
     const readerInitial = await cdp.evaluate(`(() => {
       const ld = Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map((s) => JSON.parse(s.textContent || '{}'));
       const trigger = document.querySelector('.reader-settings-trigger');
       trigger?.click();
       const title = document.querySelector('h1')?.textContent?.trim() || '';
-      const contentLen = (document.querySelector('.reader-content')?.textContent || '').trim().length;
-      const navLinks = Array.from(document.querySelectorAll('.reader-navigation a, .reader-navigation button, .reader-navigation span')).map((el) => ({
-        tag: el.tagName,
-        href: el.getAttribute('href') || '',
-        text: (el.textContent || '').trim(),
-      }));
-      return { ld, opened: Boolean(trigger), title, contentLen, navLinks };
+      const contentText = (document.querySelector('.reader-content')?.textContent || '').trim();
+      const firstNav = document.querySelector('.reader-navigation > :first-child');
+      const lastNav = document.querySelector('.reader-navigation > :last-child');
+      return {
+        ld,
+        opened: Boolean(trigger),
+        title,
+        contentText,
+        contentLen: contentText.length,
+        prevBoundaryTag: firstNav?.tagName || '',
+        prevBoundaryDisabled: Boolean(firstNav?.classList.contains('disabled')),
+        nextLinkTag: lastNav?.tagName || '',
+        nextHref: lastNav?.getAttribute('href') || '',
+      };
     })()`);
     const chLd = readerInitial.ld.find((x) => x["@type"] === "Chapter");
     assert.ok(chLd, "Reader page must emit Chapter JSON-LD");
     assert.equal(chLd.inLanguage, "th-TH");
     assert.ok(readerInitial.contentLen > 10, "Reader page must render chapter content");
+    assert.equal(readerInitial.prevBoundaryTag, "SPAN", "Chapter 1 Previous control must be non-clickable boundary <span>");
+    assert.equal(readerInitial.prevBoundaryDisabled, true, "Chapter 1 Previous control must have disabled boundary class");
+    assert.equal(readerInitial.nextLinkTag, "A", "Chapter 1 Next control must be a clickable <a> link");
     await wait(120);
 
     // Change reader theme to sepia, fontSize to 24, lineHeight to 2.2 -> verify persistence across reload
@@ -485,24 +696,57 @@ async function runTests() {
     assert.equal(persistedPrefs.prefs?.fontSize, 24, `Reader fontSize must persist, got: ${JSON.stringify(persistedPrefs.prefs)}`);
     assert.equal(persistedPrefs.prefs?.lineHeight, 2.2, `Reader lineHeight must persist, got: ${JSON.stringify(persistedPrefs.prefs)}`);
 
-    // Navigate Next chapter -> verify URL, title & content transition -> navigate Prev back & verify boundary
-    const nextHref = await cdp.evaluate(`(() => {
-      const links = Array.from(document.querySelectorAll('.reader-navigation a'));
-      return links[links.length - 1]?.getAttribute('href') || '';
-    })()`);
-    assert.ok(nextHref.length > 0 && !nextHref.includes(storyData.firstChapterHref), `Chapter 1 must link to Next chapter, got: ${nextHref}`);
-    await navigateAndWait(cdp, `${BASE_URL}${nextHref}`);
-    const chapter2State = await cdp.evaluate(`({
-      pathname: window.location.pathname,
-      title: document.querySelector('h1')?.textContent?.trim() || '',
-      prevHref: document.querySelector('.reader-navigation a:first-child')?.getAttribute('href') || '',
-    })`);
-    assert.notEqual(chapter2State.title, readerInitial.title, "Next chapter must render different heading than Chapter 1");
+    // Click actual Next link -> verify URL changes, heading updates & old Chapter 1 content disappears
+    assert.ok(readerInitial.nextHref.length > 0 && !readerInitial.nextHref.includes(storyData.firstChapterHref), `Chapter 1 must link to Next chapter, got: ${readerInitial.nextHref}`);
+    await cdp.evaluate(`document.querySelector('.reader-navigation a:last-child')?.click()`);
+    let chapter2State = null;
+    for (let i = 0; i < 30; i++) {
+      chapter2State = await cdp.evaluate(`(() => ({
+        pathname: window.location.pathname,
+        title: document.querySelector('h1')?.textContent?.trim() || '',
+        contentText: (document.querySelector('.reader-content')?.textContent || '').trim(),
+        prevHref: document.querySelector('.reader-navigation a:first-child')?.getAttribute('href') || '',
+      }))()`);
+      if (chapter2State.pathname.includes(readerInitial.nextHref.replace(/\/$/, "")) && chapter2State.title !== readerInitial.title) {
+        break;
+      }
+      await wait(150);
+    }
+    assert.notEqual(chapter2State.title, readerInitial.title, "Next chapter click must transition heading atomically");
+    assert.notEqual(chapter2State.contentText, readerInitial.contentText, "Next chapter click must replace old Chapter 1 content");
     assert.ok(chapter2State.prevHref.length > 0, "Chapter 2 must have Previous chapter link");
-    await navigateAndWait(cdp, `${BASE_URL}${chapter2State.prevHref}`);
-    const backCh1Title = await cdp.evaluate(`document.querySelector('h1')?.textContent?.trim() || ''`);
-    assert.equal(backCh1Title, readerInitial.title, "Previous link from Chapter 2 must return to Chapter 1");
-    console.log("PASS A09 (Reader JSON-LD, font/lineHeight/theme persistence, Next/Prev navigation & heading sync)");
+
+    // Click actual Prev link -> verify return to Chapter 1 & original content
+    await cdp.evaluate(`document.querySelector('.reader-navigation a:first-child')?.click()`);
+    let backCh1State = null;
+    for (let i = 0; i < 30; i++) {
+      backCh1State = await cdp.evaluate(`({
+        pathname: window.location.pathname,
+        title: document.querySelector('h1')?.textContent?.trim() || '',
+        contentText: (document.querySelector('.reader-content')?.textContent || '').trim(),
+      })`);
+      if (backCh1State.title === readerInitial.title) break;
+      await wait(150);
+    }
+    assert.equal(backCh1State.title, readerInitial.title, "Previous link click from Chapter 2 must return to Chapter 1");
+    assert.equal(backCh1State.contentText, readerInitial.contentText, "Previous link click must restore Chapter 1 content");
+
+    // Verify last-chapter boundary Next control is disabled
+    assert.ok(storyData.latestActionHref.length > 0, "Story detail must link to latest/last chapter");
+    await navigateAndWait(cdp, `${BASE_URL}${storyData.latestActionHref}`);
+    const lastChapterBoundary = await cdp.evaluate(`(() => {
+      const prevEl = document.querySelector('.reader-navigation > :first-child');
+      const nextEl = document.querySelector('.reader-navigation > :last-child');
+      return {
+        prevTag: prevEl?.tagName || '',
+        nextTag: nextEl?.tagName || '',
+        nextDisabled: Boolean(nextEl?.classList.contains('disabled')),
+      };
+    })()`);
+    assert.equal(lastChapterBoundary.prevTag, "A", "Last chapter must expose clickable Previous link");
+    assert.equal(lastChapterBoundary.nextTag, "SPAN", "Last chapter Next control must be disabled <span> boundary");
+    assert.equal(lastChapterBoundary.nextDisabled, true, "Last chapter Next control must carry disabled class");
+    console.log("PASS A09 (Reader click navigation, content replacement, prefs persistence, first/last boundaries)");
 
     // 5. A06-A08 Real /account register -> bookmark -> /history persistence -> Cross-user isolation -> /feedback HTTP 201
     const testEmailA = `cdp-th-a-${Date.now()}@example.com`;
@@ -677,6 +921,8 @@ async function runTests() {
     assert.equal(unknownChapterRes.status, 404, "Unknown chapter slug must return 404");
 
     await navigateAndWait(cdp, `${BASE_URL}/truyen/this-story-does-not-exist-99999`);
+    await captureScreenshot(cdp, "web-404-error.png");
+    await runAxeAudit(cdp, "/truyen/not-found (404)");
     const notFoundAudit = await cdp.evaluate(`({
       hasThai: /[\u0E00-\u0E7F]/.test(document.body.innerText || ''),
       hasXtruyen: /xtruyen/i.test(document.body.innerText || ''),

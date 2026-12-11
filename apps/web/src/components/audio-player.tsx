@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { AudioWave } from "@/components/animated/audio-wave";
 import { audioUrl, ttsVoices } from "@/lib/api";
@@ -17,16 +17,24 @@ function formatTime(value: number) {
   return `${minutes}:${seconds}`;
 }
 
+const AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
+const SLEEP_MINUTES = [0, 15, 30, 45, 60] as const;
+
 export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: AudioTrack[] }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const wantPlayRef = useRef(false);
   const [selectedId, setSelectedId] = useState(tracks[0]?.id ?? "");
   const [voice, setVoice] = useState<string>(ttsVoices[0].id);
+  const [speed, setSpeed] = useState<number>(1);
+  const [sleepMinutes, setSleepMinutes] = useState<number>(0);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number>(0);
+  const [sleepNotice, setSleepNotice] = useState<string>("");
   const [state, setState] = useState<PlayerState>("idle");
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
-  const selected = useMemo(() => tracks.find((track) => track.id === selectedId) ?? tracks[0], [selectedId, tracks]);
+  const selectedIndex = Math.max(0, tracks.findIndex((track) => track.id === selectedId));
+  const selected = tracks[selectedIndex] ?? tracks[0];
 
   const chapterSlug = selected?.chapterSlug ?? `chuong-${selected?.sequence ?? 1}`;
   const baseSource = selected?.mediaUrl?.trim() || audioUrl(storySlug, chapterSlug, voice);
@@ -38,10 +46,36 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
   }, [volume]);
 
   useEffect(() => {
-    wantPlayRef.current = false;
+    if (audioRef.current) audioRef.current.playbackRate = speed;
+  }, [speed, mediaSource]);
+
+  useEffect(() => {
+    if (sleepMinutes <= 0) {
+      setSleepRemainingSec(0);
+      return;
+    }
+    setSleepNotice("");
+    setSleepRemainingSec(sleepMinutes * 60);
+    const timer = window.setInterval(() => {
+      setSleepRemainingSec((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          wantPlayRef.current = false;
+          audioRef.current?.pause();
+          setSleepMinutes(0);
+          setSleepNotice("หยุดเล่นอัตโนมัติตามเวลาที่ตั้งไว้แล้ว");
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [sleepMinutes]);
+
+  useEffect(() => {
     setCurrentTime(0);
     setDuration(0);
-    setState("idle");
+    setState(wantPlayRef.current ? "loading" : "idle");
     setRetry(0);
   }, [baseSource]);
 
@@ -49,13 +83,30 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
 
   const displayDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const canPlay = state !== "error";
+  const hasPreviousTrack = selectedIndex > 0;
+  const hasNextTrack = selectedIndex < tracks.length - 1;
   const voiceLabel = ttsVoices.find((item) => item.id === voice)?.label ?? voice;
+
+  function selectTrackByOffset(offset: -1 | 1) {
+    const nextTrack = tracks[selectedIndex + offset];
+    if (!nextTrack) return;
+    setSelectedId(nextTrack.id);
+  }
+
+  function retryPlayback() {
+    wantPlayRef.current = true;
+    setState("loading");
+    setRetry((value) => value + 1);
+  }
 
   function resumeIfRequested() {
     const audio = audioRef.current;
     if (!audio || !wantPlayRef.current || !audio.paused) return;
-    void audio.play().catch(() => {
-      /* Retry path remounts the element and calls this again. */
+    void audio.play().catch((err: unknown) => {
+      const name = err instanceof DOMException ? err.name : "";
+      if (name === "AbortError") return;
+      wantPlayRef.current = false;
+      setState(name === "NotAllowedError" ? "paused" : "error");
     });
   }
 
@@ -69,8 +120,11 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
     }
     wantPlayRef.current = true;
     setState("loading");
-    void audio.play().catch(() => {
-      setState("loading");
+    void audio.play().catch((err: unknown) => {
+      const name = err instanceof DOMException ? err.name : "";
+      if (name === "AbortError") return;
+      wantPlayRef.current = false;
+      setState(name === "NotAllowedError" ? "paused" : "error");
     });
   }
 
@@ -134,6 +188,34 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
             ))}
           </select>
         </label>
+        <label className="audio-select audio-select-compact">
+          ความเร็วเสียง
+          <select
+            aria-label="ความเร็วเสียง"
+            value={String(speed)}
+            onChange={(event) => setSpeed(Number(event.target.value))}
+          >
+            {AUDIO_SPEEDS.map((rate) => (
+              <option value={String(rate)} key={rate}>
+                {rate}x
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="audio-select audio-select-compact">
+          ตั้งเวลาปิด
+          <select
+            aria-label="ตั้งเวลาปิด"
+            value={String(sleepMinutes)}
+            onChange={(event) => setSleepMinutes(Number(event.target.value))}
+          >
+            {SLEEP_MINUTES.map((mins) => (
+              <option value={String(mins)} key={mins}>
+                {mins === 0 ? "ปิด" : `${mins} นาที`}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       <audio
         key={mediaSource}
@@ -145,6 +227,7 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
           if (wantPlayRef.current) setState("loading");
         }}
         onLoadedMetadata={(event) => {
+          event.currentTarget.playbackRate = speed;
           const value = event.currentTarget.duration;
           if (Number.isFinite(value) && value > 0) setDuration(value);
         }}
@@ -164,25 +247,39 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
           const value = event.currentTarget.duration;
           if (Number.isFinite(value) && value > 0) setDuration(value);
         }}
-        onPlaying={() => setState("playing")}
+        onPlaying={(event) => {
+          event.currentTarget.playbackRate = speed;
+          setState("playing");
+        }}
         onPause={(event) => setState(event.currentTarget.ended ? "ended" : "paused")}
         onEnded={() => {
           wantPlayRef.current = false;
           setState("ended");
           setCurrentTime(0);
         }}
-        onError={() => {
-          if (retry >= 12) {
+        onError={(event) => {
+          const code = event.currentTarget.error?.code;
+          if (code === 4 || retry >= 2) {
+            wantPlayRef.current = false;
             setState("error");
             return;
           }
           setState("loading");
-          window.setTimeout(() => setRetry((value) => value + 1), 8000);
+          window.setTimeout(() => setRetry((value) => value + 1), 1500);
         }}
       >
         {TH_COPY.audio.unsupported}
       </audio>
       <div className="audio-controls">
+        <button
+          className="audio-control-button"
+          type="button"
+          onClick={() => selectTrackByOffset(-1)}
+          disabled={!hasPreviousTrack}
+          aria-label="ตอนก่อนหน้า"
+        >
+          <Icon name="arrow-left" size={18} />
+        </button>
         <button
           className="audio-main-button"
           type="button"
@@ -191,6 +288,15 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
           aria-label={state === "playing" ? "หยุดชั่วคราว" : "เล่นเสียง"}
         >
           <Icon name={state === "playing" ? "pause" : "play"} size={19} />
+        </button>
+        <button
+          className="audio-control-button"
+          type="button"
+          onClick={() => selectTrackByOffset(1)}
+          disabled={!hasNextTrack}
+          aria-label="ตอนถัดไป"
+        >
+          <Icon name="arrow-right" size={18} />
         </button>
         <button
           className="audio-control-button"
@@ -242,14 +348,33 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
           />
         </label>
       </div>
-      <p
-        className={`audio-status audio-status-${state}`}
-        role="status"
-        style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem" }}
-      >
-        <AudioWave isPlaying={state === "playing"} size="sm" />
-        <span>{stateLabel}</span>
-      </p>
+      <div className="audio-status-row">
+        <p
+          className={state === "error" ? "audio-status audio-status-error" : "audio-status audio-status-" + state}
+          role="status"
+          style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem" }}
+        >
+          <AudioWave isPlaying={state === "playing"} size="sm" />
+          <span>{sleepNotice || stateLabel}</span>
+        </p>
+        {state === "error" ? (
+          <button type="button" className="quick-filter-chip audio-retry-button" onClick={retryPlayback}>
+            ลองเล่นใหม่
+          </button>
+        ) : null}
+        {sleepMinutes > 0 && sleepRemainingSec > 0 ? (
+          <div className="audio-sleep-meta" aria-live="polite">
+            <span className="audio-sleep-remaining">เหลือเวลาปิดอัตโนมัติ {formatTime(sleepRemainingSec)}</span>
+            <button
+              type="button"
+              className="quick-filter-chip audio-sleep-cancel"
+              onClick={() => setSleepMinutes(0)}
+            >
+              ยกเลิกตั้งเวลา
+            </button>
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }
