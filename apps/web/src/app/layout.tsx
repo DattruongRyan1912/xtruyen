@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Sans_Thai, Noto_Serif_Thai } from "next/font/google";
+import Script from "next/script";
 import { AmbientBackdrop } from "@/components/ambient-backdrop";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
@@ -44,8 +45,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   const websiteJsonLd = buildWebsiteJsonLd(SITE_URL);
   return (
     <html lang="th-TH" data-backdrop-tone="crimson" className={`${thaiSans.variable} ${thaiSerif.variable}`} suppressHydrationWarning>
-      <head>
-        <script
+      <body>
+        <Script
+          id="novellathai-theme-init"
+          strategy="beforeInteractive"
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var k='xtruyen-theme';var s=localStorage.getItem(k);var p=window.matchMedia('(prefers-color-scheme: dark)').matches;var d=s==='dark'||(s===null&&p);var t=d?'dark':'light';var r=document.documentElement;r.setAttribute('data-theme',t);r.style.colorScheme=t;}catch(e){}})();`,
           }}
@@ -54,8 +57,6 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteJsonLd) }}
         />
-      </head>
-      <body>
         <AmbientBackdrop />
         <Header />
         <main>{children}</main>
