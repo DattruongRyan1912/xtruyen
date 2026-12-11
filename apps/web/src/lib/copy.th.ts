@@ -96,6 +96,7 @@ export const TH_COPY = {
     backHome: "กลับสู่หน้าแรก",
     backCatalog: "สำรวจคลังนิยาย",
     loading: "กำลังโหลดเนื้อหา…",
+    navLoading: "กำลังโหลด...",
   },
   catalog: {
     eyebrow: "สำรวจคลัง",

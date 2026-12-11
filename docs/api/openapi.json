@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "XTruyen API",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "description": "Public and private product contract for the synthetic XTruyen / NovellaThai implementation. Enforces strict multi-origin CORS allowlists (CORS_ORIGIN CSV without wildcards), Origin validation before state-changing mutations (403 ORIGIN_FORBIDDEN), double-submit CSRF tokens (403 CSRF_REQUIRED/CSRF_INVALID), and COOKIE_DOMAIN-scoped SameSite=Lax cookies (Secure forced in production, HttpOnly on session)."
   },
   "servers": [{ "url": "http://localhost:8080" }],
@@ -610,6 +610,407 @@
           "403": { "$ref": "#/components/responses/Error" }
         }
       }
+    },
+    "/v1/admin/media/audio": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Upload manual WAV/MP3 audio track (Local TTS Push) for a story chapter",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file", "storySlug", "chapterSlug"],
+                "properties": {
+                  "file": { "type": "string", "format": "binary" },
+                  "storySlug": { "type": "string" },
+                  "chapterSlug": { "type": "string" },
+                  "voice": { "type": "string" },
+                  "title": { "type": "string" },
+                  "durationSeconds": { "type": "integer", "minimum": 1 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Uploaded audio track", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminMediaAudioUploadResult" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/import/batches": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "List story/chapter import batches",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["preview", "committed", "failed"] } },
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" }
+        ],
+        "responses": {
+          "200": { "description": "Paginated import batch list", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/ImportBatchList" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/import/batches/{id}": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Inspect parsed chapters and status of a single import batch",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "responses": {
+          "200": { "description": "Import batch detail", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/ImportBatchDetail" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/import/preview": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Parse and preview uploaded TXT/EPUB/JSON manuscript into a preview import batch",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file"],
+                "properties": {
+                  "file": { "type": "string", "format": "binary" },
+                  "title": { "type": "string" },
+                  "slug": { "type": "string" },
+                  "authorName": { "type": "string" },
+                  "sourceLanguage": { "type": "string" }
+                }
+              }
+            },
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ImportPreviewInput" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Parsed import preview batch", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/ImportBatchDetail" } } } } } },
+          "201": { "description": "Created import preview batch", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/ImportBatchDetail" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/import/batches/{id}/commit": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Commit a preview import batch as draft story and draft chapters (never auto-published)",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": { "type": "string" },
+                  "slug": { "type": "string" },
+                  "authorName": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Committed draft story and chapters", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/ImportCommitResult" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/translations": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "List chapter translation records with status and story filters",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/TranslationStatus" } },
+          { "name": "storySlug", "in": "query", "schema": { "type": "string" } },
+          { "name": "language", "in": "query", "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/Query" },
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" }
+        ],
+        "responses": {
+          "200": { "description": "Paginated translation records", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminTranslationList" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/translations/{storySlug}/{chapterSlug}": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Get bilingual source and translation detail for a chapter",
+        "parameters": [
+          { "name": "storySlug", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/ChapterSlug" },
+          { "name": "language", "in": "query", "schema": { "type": "string", "default": "th" } }
+        ],
+        "responses": {
+          "200": { "description": "Bilingual chapter translation detail", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminTranslationDetail" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "put": {
+        "tags": ["admin"],
+        "summary": "Update chapter translation draft with optimistic lock (409 VERSION_CONFLICT on stale expectedVersion)",
+        "parameters": [
+          { "name": "storySlug", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/ChapterSlug" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdminTranslationUpdateInput" } } }
+        },
+        "responses": {
+          "200": { "description": "Updated translation record", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminTranslationDetail" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/translations/{storySlug}/{chapterSlug}/approve": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Approve reviewed chapter translation (chapter remains draft until explicitly published)",
+        "parameters": [
+          { "name": "storySlug", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/ChapterSlug" }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "language": { "type": "string", "default": "th" },
+                  "expectedVersion": { "type": "integer", "minimum": 1 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Approved translation record", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminTranslationDetail" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/internal/translations/pending": {
+      "get": {
+        "tags": ["internal"],
+        "summary": "Pull pending chapter translations for local AGY CLI translation sync",
+        "parameters": [
+          { "name": "X-Internal-Token", "in": "header", "required": true, "schema": { "type": "string" } },
+          { "name": "language", "in": "query", "schema": { "type": "string", "default": "th" } },
+          { "name": "story", "in": "query", "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/Limit" }
+        ],
+        "responses": {
+          "200": { "description": "Pending translation items", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/InternalPendingTranslations" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/internal/translations/push": {
+      "post": {
+        "tags": ["internal"],
+        "summary": "Push locally translated chapter items from AGY CLI with optimistic version & checksum verification",
+        "parameters": [{ "name": "X-Internal-Token", "in": "header", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InternalPushTranslationsInput" } } }
+        },
+        "responses": {
+          "200": { "description": "Sync summary with accepted and conflict items", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/InternalPushTranslationsResult" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/tts/jobs": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "List queued, processing, ready, failed, and cancelled TTS synthesis jobs",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/TtsJobStatus" } },
+          { "name": "storySlug", "in": "query", "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" }
+        ],
+        "responses": {
+          "200": { "description": "Paginated TTS job list", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminTtsJobList" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "tags": ["admin"],
+        "summary": "Enqueue a new background TTS synthesis job for a story chapter",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdminTtsJobCreateInput" } } }
+        },
+        "responses": {
+          "201": { "description": "Enqueued TTS job", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminTtsJobItem" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/tts/jobs/{id}/retry": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Retry a failed or cancelled TTS job",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "responses": {
+          "200": { "description": "Re-queued TTS job", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminTtsJobItem" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/tts/jobs/{id}/cancel": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Cancel a queued or leased TTS job",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "responses": {
+          "200": { "description": "Cancelled TTS job", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminTtsJobItem" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/permissions/matrix": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Get read-only RBAC permissions matrix across all 5 system roles (admin/super_admin only)",
+        "responses": {
+          "200": { "description": "Read-only RBAC matrix", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminPermissionMatrix" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/internal/tts/claim": {
+      "post": {
+        "tags": ["internal"],
+        "summary": "Worker endpoint to claim at most one queued TTS job with lease",
+        "parameters": [{ "name": "X-Internal-Token", "in": "header", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InternalTtsClaimInput" } } }
+        },
+        "responses": {
+          "200": { "description": "Claim result", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/InternalTtsClaimResult" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/internal/tts/heartbeat": {
+      "post": {
+        "tags": ["internal"],
+        "summary": "Extend lease for an active TTS job",
+        "parameters": [{ "name": "X-Internal-Token", "in": "header", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InternalTtsHeartbeatInput" } } }
+        },
+        "responses": {
+          "200": { "description": "Extended lease metadata", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/InternalTtsHeartbeatResult" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/internal/tts/complete": {
+      "post": {
+        "tags": ["internal"],
+        "summary": "Upload synthesized chapter audio and mark leased TTS job ready",
+        "parameters": [{ "name": "X-Internal-Token", "in": "header", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["jobId", "workerId", "file"],
+                "properties": {
+                  "jobId": { "type": "integer", "minimum": 1 },
+                  "workerId": { "type": "string" },
+                  "checksumSha256": { "type": "string" },
+                  "durationSeconds": { "type": "integer", "minimum": 1 },
+                  "file": { "type": "string", "format": "binary" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Completed TTS job and published audio track", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/InternalTtsCompleteResult" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/internal/tts/fail": {
+      "post": {
+        "tags": ["internal"],
+        "summary": "Report synthesis failure for a leased TTS job",
+        "parameters": [{ "name": "X-Internal-Token", "in": "header", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/InternalTtsFailInput" } } }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Json" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
     }
   },
   "components": {
@@ -865,6 +1266,324 @@
           "genres": { "type": "integer" },
           "tags": { "type": "integer" },
           "robotsDisallow": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "TranslationStatus": { "type": "string", "enum": ["pending", "draft", "in_review", "approved", "conflict"] },
+      "TtsJobStatus": { "type": "string", "enum": ["queued", "processing", "ready", "failed", "cancelled"] },
+      "AdminMediaAudioUploadResult": {
+        "type": "object",
+        "required": ["id", "storySlug", "chapterSlug", "mediaUrl"],
+        "properties": {
+          "id": { "type": "string" },
+          "storySlug": { "type": "string" },
+          "chapterSlug": { "type": "string" },
+          "voice": { "type": "string" },
+          "title": { "type": "string" },
+          "durationSeconds": { "type": "integer" },
+          "mediaUrl": { "type": "string" },
+          "checksumSha256": { "type": "string" }
+        }
+      },
+      "ImportPreviewInput": {
+        "type": "object",
+        "required": ["content"],
+        "properties": {
+          "filename": { "type": "string" },
+          "title": { "type": "string" },
+          "slug": { "type": "string" },
+          "authorName": { "type": "string" },
+          "sourceLanguage": { "type": "string" },
+          "content": { "type": "string" }
+        }
+      },
+      "ImportBatchSummary": {
+        "type": "object",
+        "required": ["id", "filename", "status", "totalChapters", "createdAt"],
+        "properties": {
+          "id": { "type": "integer" },
+          "filename": { "type": "string" },
+          "title": { "type": "string" },
+          "slug": { "type": "string" },
+          "status": { "type": "string", "enum": ["preview", "committed", "failed"] },
+          "totalChapters": { "type": "integer" },
+          "storySlug": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ImportBatchChapterPreview": {
+        "type": "object",
+        "required": ["number", "title", "wordCount"],
+        "properties": {
+          "number": { "type": "integer" },
+          "slug": { "type": "string" },
+          "title": { "type": "string" },
+          "wordCount": { "type": "integer" },
+          "excerpt": { "type": "string" }
+        }
+      },
+      "ImportBatchDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ImportBatchSummary" },
+          {
+            "type": "object",
+            "properties": {
+              "authorName": { "type": "string" },
+              "sourceLanguage": { "type": "string" },
+              "chapters": { "type": "array", "items": { "$ref": "#/components/schemas/ImportBatchChapterPreview" } }
+            }
+          }
+        ]
+      },
+      "ImportBatchList": {
+        "type": "object",
+        "required": ["items", "total", "page", "limit", "totalPages"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/ImportBatchSummary" } },
+          "total": { "type": "integer" },
+          "page": { "type": "integer" },
+          "limit": { "type": "integer" },
+          "totalPages": { "type": "integer" }
+        }
+      },
+      "ImportCommitResult": {
+        "type": "object",
+        "required": ["batchId", "storySlug", "visibility", "importedChapters"],
+        "properties": {
+          "batchId": { "type": "integer" },
+          "storySlug": { "type": "string" },
+          "visibility": { "type": "string", "enum": ["draft"] },
+          "importedChapters": { "type": "integer" }
+        }
+      },
+      "AdminTranslationSummary": {
+        "type": "object",
+        "required": ["storySlug", "chapterSlug", "language", "status", "version", "updatedAt"],
+        "properties": {
+          "storySlug": { "type": "string" },
+          "storyTitle": { "type": "string" },
+          "chapterSlug": { "type": "string" },
+          "chapterNumber": { "type": "integer" },
+          "language": { "type": "string" },
+          "status": { "$ref": "#/components/schemas/TranslationStatus" },
+          "version": { "type": "integer" },
+          "sourceChecksum": { "type": "string" },
+          "translatedTitle": { "type": "string" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AdminTranslationDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/AdminTranslationSummary" },
+          {
+            "type": "object",
+            "required": ["sourceTitle", "sourceText", "translatedText"],
+            "properties": {
+              "sourceTitle": { "type": "string" },
+              "sourceText": { "type": "string" },
+              "translatedText": { "type": "string" },
+              "chapterVisibility": { "type": "string" },
+              "approvedAt": { "type": ["string", "null"], "format": "date-time" }
+            }
+          }
+        ]
+      },
+      "AdminTranslationList": {
+        "type": "object",
+        "required": ["items", "total", "page", "limit", "totalPages"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/AdminTranslationSummary" } },
+          "total": { "type": "integer" },
+          "page": { "type": "integer" },
+          "limit": { "type": "integer" },
+          "totalPages": { "type": "integer" }
+        }
+      },
+      "AdminTranslationUpdateInput": {
+        "type": "object",
+        "required": ["translatedTitle", "translatedText", "expectedVersion"],
+        "properties": {
+          "language": { "type": "string", "default": "th" },
+          "translatedTitle": { "type": "string" },
+          "translatedText": { "type": "string" },
+          "expectedVersion": { "type": "integer", "minimum": 1 }
+        }
+      },
+      "InternalPendingTranslationItem": {
+        "type": "object",
+        "required": ["storySlug", "chapterSlug", "language", "sourceTitle", "sourceText", "sourceChecksum", "expectedVersion"],
+        "properties": {
+          "storySlug": { "type": "string" },
+          "chapterSlug": { "type": "string" },
+          "chapterNumber": { "type": "integer" },
+          "language": { "type": "string" },
+          "sourceTitle": { "type": "string" },
+          "sourceText": { "type": "string" },
+          "sourceChecksum": { "type": "string" },
+          "expectedVersion": { "type": "integer" }
+        }
+      },
+      "InternalPendingTranslations": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/InternalPendingTranslationItem" } }
+        }
+      },
+      "InternalPushTranslationItem": {
+        "type": "object",
+        "required": ["storySlug", "chapterSlug", "language", "translatedTitle", "translatedText", "sourceChecksum", "expectedVersion"],
+        "properties": {
+          "storySlug": { "type": "string" },
+          "chapterSlug": { "type": "string" },
+          "language": { "type": "string" },
+          "translatedTitle": { "type": "string" },
+          "translatedText": { "type": "string" },
+          "sourceChecksum": { "type": "string" },
+          "expectedVersion": { "type": "integer", "minimum": 1 }
+        }
+      },
+      "InternalPushTranslationsInput": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/InternalPushTranslationItem" } }
+        }
+      },
+      "InternalPushTranslationsResult": {
+        "type": "object",
+        "required": ["accepted", "conflicts"],
+        "properties": {
+          "accepted": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+          "conflicts": { "type": "array", "items": { "type": "object", "additionalProperties": true } }
+        }
+      },
+      "AdminTtsJobItem": {
+        "type": "object",
+        "required": ["id", "storySlug", "chapterSlug", "provider", "voice", "status", "attempt", "maxAttempts", "createdAt"],
+        "properties": {
+          "id": { "type": "integer" },
+          "storySlug": { "type": "string" },
+          "chapterSlug": { "type": "string" },
+          "provider": { "type": "string" },
+          "voice": { "type": "string" },
+          "format": { "type": "string" },
+          "status": { "$ref": "#/components/schemas/TtsJobStatus" },
+          "attempt": { "type": "integer" },
+          "maxAttempts": { "type": "integer" },
+          "errorCode": { "type": ["string", "null"] },
+          "errorMessage": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AdminTtsJobList": {
+        "type": "object",
+        "required": ["items", "total", "page", "limit", "totalPages"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/AdminTtsJobItem" } },
+          "total": { "type": "integer" },
+          "page": { "type": "integer" },
+          "limit": { "type": "integer" },
+          "totalPages": { "type": "integer" }
+        }
+      },
+      "AdminTtsJobCreateInput": {
+        "type": "object",
+        "required": ["storySlug", "chapterSlug"],
+        "properties": {
+          "storySlug": { "type": "string" },
+          "chapterSlug": { "type": "string" },
+          "provider": { "type": "string", "default": "synthetic" },
+          "voice": { "type": "string" },
+          "format": { "type": "string", "default": "wav" }
+        }
+      },
+      "InternalTtsClaimInput": {
+        "type": "object",
+        "required": ["workerId", "leaseSeconds", "providers"],
+        "properties": {
+          "workerId": { "type": "string" },
+          "leaseSeconds": { "type": "integer", "minimum": 5 },
+          "providers": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "InternalTtsJobPayload": {
+        "type": "object",
+        "required": ["id", "storySlug", "chapterSlug", "provider", "voice", "format", "attempt", "maxAttempts", "narrationText"],
+        "properties": {
+          "id": { "type": "integer" },
+          "storySlug": { "type": "string" },
+          "chapterSlug": { "type": "string" },
+          "provider": { "type": "string" },
+          "voice": { "type": "string" },
+          "format": { "type": "string" },
+          "attempt": { "type": "integer" },
+          "maxAttempts": { "type": "integer" },
+          "contentChecksum": { "type": "string" },
+          "narrationText": { "type": "string" },
+          "chapterTitle": { "type": "string" }
+        }
+      },
+      "InternalTtsClaimResult": {
+        "type": "object",
+        "required": ["claimed"],
+        "properties": {
+          "claimed": { "type": "boolean" },
+          "job": { "oneOf": [{ "$ref": "#/components/schemas/InternalTtsJobPayload" }, { "type": "null" }] }
+        }
+      },
+      "InternalTtsHeartbeatInput": {
+        "type": "object",
+        "required": ["jobId", "workerId", "leaseSeconds"],
+        "properties": {
+          "jobId": { "type": "integer" },
+          "workerId": { "type": "string" },
+          "leaseSeconds": { "type": "integer" }
+        }
+      },
+      "InternalTtsHeartbeatResult": {
+        "type": "object",
+        "required": ["jobId", "leaseExpiresAt"],
+        "properties": {
+          "jobId": { "type": "integer" },
+          "leaseExpiresAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "InternalTtsCompleteResult": {
+        "type": "object",
+        "required": ["job", "track"],
+        "properties": {
+          "job": { "$ref": "#/components/schemas/AdminTtsJobItem" },
+          "track": { "type": "object", "additionalProperties": true }
+        }
+      },
+      "InternalTtsFailInput": {
+        "type": "object",
+        "required": ["jobId", "workerId", "errorCode", "errorMessage", "retryable"],
+        "properties": {
+          "jobId": { "type": "integer" },
+          "workerId": { "type": "string" },
+          "errorCode": { "type": "string" },
+          "errorMessage": { "type": "string" },
+          "retryable": { "type": "boolean" }
+        }
+      },
+      "AdminPermissionRoleRow": {
+        "type": "object",
+        "required": ["role", "label", "permissions"],
+        "properties": {
+          "role": { "$ref": "#/components/schemas/UserRole" },
+          "label": { "type": "string" },
+          "description": { "type": "string" },
+          "permissions": { "type": "object", "additionalProperties": { "type": "boolean" } }
+        }
+      },
+      "AdminPermissionMatrix": {
+        "type": "object",
+        "required": ["roles", "capabilities"],
+        "properties": {
+          "capabilities": { "type": "array", "items": { "type": "string" } },
+          "roles": { "type": "array", "items": { "$ref": "#/components/schemas/AdminPermissionRoleRow" } }
         }
       }
     },

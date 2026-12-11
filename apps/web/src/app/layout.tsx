@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { IBM_Plex_Sans_Thai, Noto_Serif_Thai } from "next/font/google";
 import Script from "next/script";
 import { AmbientBackdrop } from "@/components/ambient-backdrop";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
+import { NavigationProgress } from "@/components/navigation-progress";
 import { ServiceWorkerRegister } from "@/components/service-worker-register";
 import { TH_COPY } from "@/lib/copy.th";
 import { buildWebsiteJsonLd, serializeJsonLd, SITE_LOCALE, SITE_NAME, SITE_URL } from "@/lib/seo";
@@ -57,6 +59,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteJsonLd) }}
         />
+        <Suspense fallback={null}>
+          <NavigationProgress />
+        </Suspense>
         <AmbientBackdrop />
         <Header />
         <main>{children}</main>

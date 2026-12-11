@@ -27,32 +27,34 @@ export function FeedbackForm() {
   }
 
   return (
-    <section className="account-panel">
+    <section className="account-panel editorial-panel">
       <p className="eyebrow">{TH_COPY.feedback.eyebrow}</p>
       <h1>{TH_COPY.feedback.title}</h1>
       <p className="muted">{TH_COPY.feedback.subtitle}</p>
       <form className="account-form" onSubmit={submit}>
-        <label>
+        <label htmlFor="feedback-email">
           {TH_COPY.feedback.emailLabel}
           <input
+            id="feedback-email"
             type="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             autoComplete="email"
           />
         </label>
-        <label>
+        <label htmlFor="feedback-category">
           {TH_COPY.feedback.categoryLabel}
-          <select value={category} onChange={(event) => setCategory(event.target.value)}>
+          <select id="feedback-category" value={category} onChange={(event) => setCategory(event.target.value)}>
             <option value="suggestion">{TH_COPY.feedback.categories.suggestion}</option>
             <option value="bug">{TH_COPY.feedback.categories.bug}</option>
             <option value="content">{TH_COPY.feedback.categories.content}</option>
             <option value="other">{TH_COPY.feedback.categories.other}</option>
           </select>
         </label>
-        <label>
+        <label htmlFor="feedback-body">
           {TH_COPY.feedback.bodyLabel}
           <textarea
+            id="feedback-body"
             value={body}
             onChange={(event) => setBody(event.target.value)}
             minLength={1}

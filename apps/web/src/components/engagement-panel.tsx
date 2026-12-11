@@ -12,6 +12,7 @@ export function EngagementPanel({ storySlug, chapterSlug = "" }: { storySlug: st
   const [comments, setComments] = useState<Comment[]>([]);
   const [body, setBody] = useState("");
   const [message, setMessage] = useState("กำลังโหลดข้อมูลการมีส่วนร่วม…");
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     getEngagement(storySlug)
@@ -46,43 +47,57 @@ export function EngagementPanel({ storySlug, chapterSlug = "" }: { storySlug: st
 
   async function comment(event: FormEvent) {
     event.preventDefault();
-    if (!body.trim()) return;
+    if (!body.trim() || submitting) return;
+    setSubmitting(true);
     try {
       await postComment(storySlug, body, chapterSlug);
       setBody("");
       setMessage("ส่งความคิดเห็นเรียบร้อยแล้ว รอตรวจสอบก่อนแสดงผล");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "ไม่สามารถส่งความคิดเห็นได้");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   return (
-    <section className="engagement-panel">
+    <section className="engagement-panel editorial-panel">
       <div className="section-heading">
         <div>
           <p className="eyebrow">ชุมชนนักอ่าน</p>
           <h2>บุ๊กมาร์กและความคิดเห็น</h2>
         </div>
         {engagement ? (
-          <button className="button button-secondary" type="button" onClick={toggleBookmark}>
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={toggleBookmark}
+            aria-pressed={engagement.bookmarked}
+          >
             {engagement.bookmarked ? "★ บันทึกแล้ว" : "☆ บันทึกนิยาย"}
           </button>
         ) : (
-          <Link href={routes.account()}>เข้าสู่ระบบ</Link>
+          <Link className="button button-secondary" href={routes.account()}>
+            เข้าสู่ระบบ
+          </Link>
         )}
       </div>
-      <div className="rating-actions" aria-label="ให้คะแนนนิยาย">
-        {[1, 2, 3, 4, 5].map((value) => (
-          <button
-            key={value}
-            type="button"
-            className={engagement && engagement.rating >= value ? "rating-selected" : ""}
-            onClick={() => rate(value)}
-            aria-label={`ให้คะแนน ${value} ดาว`}
-          >
-            ★
-          </button>
-        ))}
+      <div className="rating-actions" role="group" aria-label="ให้คะแนนนิยาย">
+        {[1, 2, 3, 4, 5].map((value) => {
+          const active = Boolean(engagement && engagement.rating >= value);
+          return (
+            <button
+              key={value}
+              type="button"
+              className={active ? "rating-selected" : ""}
+              onClick={() => rate(value)}
+              aria-label={`ให้คะแนน ${value} ดาว`}
+              aria-pressed={active}
+            >
+              ★
+            </button>
+          );
+        })}
         <span className="muted">
           {engagement?.ratingAverage
             ? `${engagement.ratingAverage.toFixed(1)} / ${formatThaiNumber(engagement.ratingCount)}`
@@ -98,8 +113,8 @@ export function EngagementPanel({ storySlug, chapterSlug = "" }: { storySlug: st
           maxLength={2000}
           placeholder="เขียนความคิดเห็น (รอตรวจสอบก่อนแสดงผล)…"
         />
-        <button className="button button-primary" type="submit">
-          ส่งความคิดเห็น
+        <button className="button button-primary" type="submit" disabled={submitting}>
+          {submitting ? "กำลังส่ง…" : "ส่งความคิดเห็น"}
         </button>
       </form>
       <p className="form-message" role="status">

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import {
   getAudioStories,
@@ -7,7 +8,9 @@ import {
   getTaxonomyStories,
   searchStories,
 } from "@/lib/api";
+import { formatThaiNumber, TH_COPY } from "@/lib/copy.th";
 import { routes } from "@/lib/routes";
+import { buildPageMetadata, SITE_NAME } from "@/lib/seo";
 import { Icon } from "@/components/icons";
 import { SpotlightStage } from "@/components/spotlight-stage";
 import { LiveTicker } from "@/components/live-ticker";
@@ -33,6 +36,26 @@ function one(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
 }
 
+export async function generateMetadata({ searchParams }: { searchParams: SearchParams }): Promise<Metadata> {
+  const params = await searchParams;
+  const search = one(params.s)?.trim();
+  if (search) {
+    return buildPageMetadata({
+      title: `ค้นหานิยาย: ${search}`,
+      description: `ผลลัพธ์การค้นหานิยายสำหรับ “${search}” บน ${SITE_NAME}`,
+      path: routes.home(),
+      noIndex: true,
+    });
+  }
+
+  return buildPageMetadata({
+    title: `${SITE_NAME} — ${TH_COPY.brand.tagline}`,
+    description: TH_COPY.brand.description,
+    path: routes.home(),
+    absoluteTitle: true,
+  });
+}
+
 async function loadTabStories(loader: () => Promise<{ items: StorySummary[] }>) {
   try {
     return (await loader()).items;
@@ -56,12 +79,28 @@ export default async function HomePage({ searchParams }: { searchParams: SearchP
   if (search) {
     const result = await searchStories(search);
     return (
-      <div className="shell page-space">
-        <div className="page-heading">
-          <p className="eyebrow">ค้นหานิยาย</p>
-          <h1>ผลลัพธ์สำหรับ “{search}”</h1>
-          <p className="muted">รายการนิยายที่ตรงกับคำค้นหาของคุณในคลัง NovellaThai</p>
-        </div>
+      <div className="shell page-space portal-secondary-page">
+        <nav className="breadcrumb" aria-label="เส้นทางนำทาง">
+          <Link href={routes.home()}>{TH_COPY.nav.home}</Link>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">ค้นหานิยาย</span>
+        </nav>
+        <section className="editorial-header-band">
+          <div className="editorial-header-copy">
+            <p className="eyebrow">ค้นหานิยาย</p>
+            <h1>ผลลัพธ์สำหรับ “{search}”</h1>
+            <p className="muted">รายการนิยายที่ตรงกับคำค้นหาของคุณในคลัง NovellaThai</p>
+          </div>
+          <div className="editorial-header-meta">
+            <div className="editorial-stat-chip">
+              <strong>{formatThaiNumber(result.items.length)}</strong>
+              <span>เรื่องที่พบ</span>
+            </div>
+            <Link className="section-link" href={routes.catalog()}>
+              ดูคลังทั้งหมด <Icon name="arrow-right" size={15} />
+            </Link>
+          </div>
+        </section>
         <StoryList stories={result.items} />
       </div>
     );

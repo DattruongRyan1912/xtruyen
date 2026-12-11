@@ -5,7 +5,7 @@ import { TH_COPY } from "@/lib/copy.th";
 
 export function VoicePreview() {
   return (
-    <section className="voice-preview" aria-labelledby="voice-preview-heading">
+    <section className="voice-preview editorial-panel" aria-labelledby="voice-preview-heading">
       <div className="section-heading">
         <div>
           <p className="eyebrow">เสียงบรรยาย Neural</p>
@@ -19,7 +19,7 @@ export function VoicePreview() {
         {ttsSamples.map((sample) => (
           <figure className="voice-preview-item" key={sample.id}>
             <figcaption>{sample.label}</figcaption>
-            <audio controls preload="none" src={audioSampleUrl(sample.id)}>
+            <audio controls preload="none" src={audioSampleUrl(sample.id)} aria-label={`ตัวอย่างเสียง ${sample.label}`}>
               {TH_COPY.audio.unsupported}
             </audio>
           </figure>
