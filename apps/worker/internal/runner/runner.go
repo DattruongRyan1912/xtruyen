@@ -2,17 +2,48 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
 )
 
+const defaultInterval = 30 * time.Second
+
+// Job is a unit of work executed by Runner.
 type Job func(context.Context) error
 
-type Runner struct{ jobs map[string]Job }
+// ErrorHandler is invoked when a job fails during a periodic Run tick.
+type ErrorHandler func(jobName string, err error)
 
-func New() *Runner { return &Runner{jobs: map[string]Job{}} }
+// Option configures a Runner instance.
+type Option func(*Runner)
 
+// WithErrorHandler registers a callback notified whenever a job fails during Run.
+func WithErrorHandler(handler ErrorHandler) Option {
+	return func(r *Runner) {
+		r.onError = handler
+	}
+}
+
+// Runner executes registered jobs sequentially once or on a periodic interval.
+type Runner struct {
+	jobs    map[string]Job
+	onError ErrorHandler
+}
+
+// New constructs a Runner with optional configuration.
+func New(opts ...Option) *Runner {
+	r := &Runner{jobs: map[string]Job{}}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(r)
+		}
+	}
+	return r
+}
+
+// Register adds a named job to the runner.
 func (r *Runner) Register(name string, job Job) error {
 	if name == "" || job == nil {
 		return fmt.Errorf("job name and function are required")
@@ -24,27 +55,45 @@ func (r *Runner) Register(name string, job Job) error {
 	return nil
 }
 
-func (r *Runner) RunOnce(ctx context.Context) error {
+func (r *Runner) sortedJobNames() []string {
 	names := make([]string, 0, len(r.jobs))
 	for name := range r.jobs {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	for _, name := range names {
-		if err := r.jobs[name](ctx); err != nil {
-			return fmt.Errorf("run %s: %w", name, err)
-		}
-	}
-	return nil
+	return names
 }
 
+// RunOnce executes every registered job once in sorted name order and returns a joined error if any fails.
+func (r *Runner) RunOnce(ctx context.Context) error {
+	var errs []error
+	for _, name := range r.sortedJobNames() {
+		if err := r.jobs[name](ctx); err != nil {
+			errs = append(errs, fmt.Errorf("run %s: %w", name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (r *Runner) runTick(ctx context.Context) {
+	for _, name := range r.sortedJobNames() {
+		if err := r.jobs[name](ctx); err != nil && r.onError != nil {
+			r.onError(name, err)
+		}
+	}
+}
+
+// Run executes registered jobs immediately and on each interval tick until ctx is canceled.
+// Transient job errors are reported to the configured ErrorHandler without aborting the loop.
 func (r *Runner) Run(ctx context.Context, interval time.Duration) error {
 	if interval <= 0 {
-		interval = 5 * time.Minute
+		interval = defaultInterval
 	}
-	if err := r.RunOnce(ctx); err != nil {
+	r.runTick(ctx)
+	if err := ctx.Err(); err != nil {
 		return err
 	}
+
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -52,9 +101,7 @@ func (r *Runner) Run(ctx context.Context, interval time.Duration) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := r.RunOnce(ctx); err != nil {
-				return err
-			}
+			r.runTick(ctx)
 		}
 	}
 }
