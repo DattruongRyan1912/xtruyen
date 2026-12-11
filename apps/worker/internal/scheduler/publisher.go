@@ -21,11 +21,36 @@ const (
 	redactedPlaceholder  = "[REDACTED]"
 )
 
+// ChapterID accepts both JSON string IDs emitted by apps/api and integer IDs.
+type ChapterID string
+
+func (id *ChapterID) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		*id = ""
+		return nil
+	}
+	if strings.HasPrefix(trimmed, `"`) {
+		var s string
+		if err := json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		*id = ChapterID(s)
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(data, &n); err != nil {
+		return err
+	}
+	*id = ChapterID(n.String())
+	return nil
+}
+
 // PublishResult models the API response payload from POST /v1/internal/scheduler/publish-due.
 type PublishResult struct {
-	PublishedCount int      `json:"publishedCount"`
-	StorySlugs     []string `json:"storySlugs"`
-	ChapterIDs     []int64  `json:"chapterIds"`
+	PublishedCount int         `json:"publishedCount"`
+	StorySlugs     []string    `json:"storySlugs"`
+	ChapterIDs     []ChapterID `json:"chapterIds"`
 }
 
 // DueChapterPublisher triggers due scheduled-chapter publishing on the internal API.

@@ -265,7 +265,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
           <div className="studio-topbar-right">
             {allowStories && (
-              <Link href="/admin/stories/new" className="btn btn-primary btn-sm">
+              <Link
+                href="/admin/stories/new"
+                className="btn btn-primary btn-sm"
+                aria-label="Thêm truyện mới"
+              >
                 <IconPlus size={15} />
                 <span className="studio-topbar-add-label">Thêm truyện</span>
               </Link>

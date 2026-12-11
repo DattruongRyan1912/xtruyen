@@ -51,7 +51,25 @@ func TestDueChapterPublisher_HappyPath_Auth_And_Errors(t *testing.T) {
 		if len(res.StorySlugs) != 2 || res.StorySlugs[0] != "story-1" || res.StorySlugs[1] != "story-2" {
 			t.Fatalf("StorySlugs = %#v", res.StorySlugs)
 		}
-		if len(res.ChapterIDs) != 2 || res.ChapterIDs[0] != 101 || res.ChapterIDs[1] != 102 {
+		if len(res.ChapterIDs) != 2 || res.ChapterIDs[0] != "101" || res.ChapterIDs[1] != "102" {
+			t.Fatalf("ChapterIDs = %#v", res.ChapterIDs)
+		}
+	})
+
+	t.Run("accepts string chapterIds emitted by API", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"data":{"publishedCount":2,"storySlugs":["s1"],"chapterIds":["42","ch-99"]}}`))
+		}))
+		defer srv.Close()
+
+		pub := NewDueChapterPublisher(srv.URL, secretToken)
+		res, err := pub.PublishDue(context.Background())
+		if err != nil {
+			t.Fatalf("PublishDue unexpected error: %v", err)
+		}
+		if len(res.ChapterIDs) != 2 || res.ChapterIDs[0] != "42" || res.ChapterIDs[1] != "ch-99" {
 			t.Fatalf("ChapterIDs = %#v", res.ChapterIDs)
 		}
 	})
