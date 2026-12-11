@@ -38,11 +38,20 @@ type Repository struct {
 	tags              map[string]*memoryTaxonomyRecord
 	mediaAssets       map[string]domain.AdminMediaAssetInput
 	audioMeta         map[string]memoryAudioMeta
+	importBatches     map[int64]*domain.AdminImportBatch
+	importItems       map[int64][]domain.AdminImportItem
+	translations      map[string]*memoryTranslationRecord
+	ttsJobs           map[int64]*domain.AdminTTSJob
+	ttsIdempotency    map[string]int64
 	nextID            int64
 	nextTaxID         int64
 	nextMediaID       int64
 	nextSessionID     int64
 	nextAuditID       int64
+	nextImportBatchID int64
+	nextImportItemID  int64
+	nextTranslationID int64
+	nextTTSJobID      int64
 }
 
 type memoryUserMeta struct {
@@ -201,11 +210,20 @@ func NewMemory() *Repository {
 		tags:              map[string]*memoryTaxonomyRecord{},
 		mediaAssets:       map[string]domain.AdminMediaAssetInput{},
 		audioMeta:         map[string]memoryAudioMeta{},
+		importBatches:     map[int64]*domain.AdminImportBatch{},
+		importItems:       map[int64][]domain.AdminImportItem{},
+		translations:      map[string]*memoryTranslationRecord{},
+		ttsJobs:           map[int64]*domain.AdminTTSJob{},
+		ttsIdempotency:    map[string]int64{},
 		nextID:            1,
 		nextTaxID:         1,
 		nextMediaID:       1,
 		nextSessionID:     1,
 		nextAuditID:       1,
+		nextImportBatchID: 1,
+		nextImportItemID:  1,
+		nextTranslationID: 1,
+		nextTTSJobID:      1,
 	}
 	repo.seedTaxonomiesLocked()
 	return repo

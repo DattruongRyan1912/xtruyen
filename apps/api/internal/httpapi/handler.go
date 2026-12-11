@@ -239,8 +239,8 @@ func (h *Handler) handleV1(writer http.ResponseWriter, request *http.Request, re
 		h.handleAdmin(writer, request, requestID, parts[1:])
 		return
 	}
-	if len(parts) == 3 && parts[0] == "internal" && parts[1] == "scheduler" && parts[2] == "publish-due" {
-		h.handleInternalPublishDue(writer, request, requestID)
+	if len(parts) > 0 && parts[0] == "internal" {
+		h.handleInternalRoutes(writer, request, requestID, parts[1:])
 		return
 	}
 	if len(parts) >= 2 && parts[0] == "media" && parts[1] == "covers" {

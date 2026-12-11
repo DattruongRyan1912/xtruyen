@@ -186,6 +186,22 @@ func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request,
 		h.handleAdminOperationsRoutes(writer, request, requestID, parts[1:], user)
 		return
 
+	case "import":
+		h.handleAdminImportRoutes(writer, request, requestID, parts[1:], user)
+		return
+
+	case "translations":
+		h.handleAdminTranslationsRoutes(writer, request, requestID, parts[1:], user)
+		return
+
+	case "tts":
+		h.handleAdminTTSRoutes(writer, request, requestID, parts[1:], user)
+		return
+
+	case "permissions":
+		h.handleAdminPermissionsRoutes(writer, request, requestID, parts[1:], user)
+		return
+
 	case "comments":
 		if !canModerate(user.Role) {
 			writeError(writer, requestID, http.StatusForbidden, "FORBIDDEN", "Insufficient permissions for comment moderation", nil)

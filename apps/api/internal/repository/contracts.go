@@ -112,4 +112,30 @@ type AdminStore interface {
 	RecordStoryView(context.Context, string, string) error
 	GetAdminAnalyticsOverview(context.Context, int) (domain.AdminAnalyticsOverview, error)
 	GetAdminSEOOps(context.Context) (domain.AdminSEOOpsSnapshot, error)
+
+	// Wave 4 Batch Import Hub
+	ListAdminImportBatches(context.Context, domain.AdminImportBatchFilter) (domain.AdminImportBatchList, error)
+	GetAdminImportBatch(context.Context, int64) (domain.AdminImportBatchDetail, bool, error)
+	CreateImportBatchPreview(context.Context, domain.AdminImportPreviewInput, *int64) (domain.AdminImportBatchDetail, error)
+	CommitImportBatch(context.Context, int64, string, *int64) (domain.AdminImportCommitResult, error)
+
+	// Wave 4 Bilingual Translation & Local AGY CLI Sync
+	ListAdminTranslations(context.Context, domain.AdminTranslationFilter) (domain.AdminChapterTranslationList, error)
+	GetAdminChapterTranslation(context.Context, string, string, string) (domain.AdminChapterTranslationDetail, bool, error)
+	UpsertAdminChapterTranslation(context.Context, string, string, domain.AdminChapterTranslationUpsertInput, *int64) (domain.AdminChapterTranslationDetail, error)
+	ApproveAdminChapterTranslation(context.Context, string, string, string, int, *int64) (domain.AdminChapterTranslationDetail, error)
+	ListInternalPendingTranslations(context.Context, string, string, int) ([]domain.InternalPendingTranslation, error)
+	PushInternalTranslations(context.Context, []domain.InternalTranslationPushItem) (domain.InternalTranslationPushResult, error)
+
+	// Wave 4 TTS Batch Queue & Worker Protocol
+	ListAdminTTSJobs(context.Context, domain.AdminTTSJobFilter) (domain.AdminTTSJobList, error)
+	EnqueueTTSJobs(context.Context, domain.AdminTTSEnqueueInput, *int64) (domain.AdminTTSEnqueueResult, error)
+	RetryAdminTTSJob(context.Context, int64, *int64) (domain.AdminTTSJob, error)
+	CancelAdminTTSJob(context.Context, int64, *int64) (domain.AdminTTSJob, error)
+	RecordLocalPushTTSJob(context.Context, string, string, string, string, string, string, *int64) (domain.AdminTTSJob, error)
+	ClaimInternalTTSJob(context.Context, domain.InternalTTSClaimInput) (domain.InternalTTSClaimResult, error)
+	HeartbeatInternalTTSJob(context.Context, int64, string, int) (domain.InternalTTSHeartbeatResult, error)
+	CheckInternalTTSLease(context.Context, int64, string) (domain.AdminTTSJob, error)
+	CompleteInternalTTSJob(context.Context, domain.InternalTTSCompleteInput) (domain.InternalTTSCompleteResult, error)
+	FailInternalTTSJob(context.Context, domain.InternalTTSFailInput) (domain.AdminTTSJob, error)
 }

@@ -203,13 +203,22 @@ func TestWave3_Postgres_Migration0006_Sessions_Views_Audit_Feedback(t *testing.T
 		t.Fatalf("GetAdminAnalyticsOverview: err=%v analytics=%+v", err, analytics)
 	}
 
-	// 6. Rollback 0006_wave3_indexes and re-apply cleanly
-	if name, err := RollbackLastMigration(ctx, pg.Pool(), migrationsDir); err != nil {
-		t.Fatalf("RollbackLastMigration: %v", err)
-	} else if name != "0006_wave3_indexes" {
-		t.Fatalf("rolled back %q, want 0006_wave3_indexes", name)
+	// 6. Rollback through 0006_wave3_indexes (rolling back newer migrations if present) and re-apply cleanly
+	rolledBack := make([]string, 0, 2)
+	for {
+		name, err := RollbackLastMigration(ctx, pg.Pool(), migrationsDir)
+		if err != nil {
+			t.Fatalf("RollbackLastMigration: %v", err)
+		}
+		rolledBack = append(rolledBack, name)
+		if name == "0006_wave3_indexes" {
+			break
+		}
+		if len(rolledBack) >= 4 {
+			t.Fatalf("did not reach 0006_wave3_indexes; rolled back %v", rolledBack)
+		}
 	}
 	if err := ApplyMigrations(ctx, pg.Pool(), migrationsDir); err != nil {
-		t.Fatalf("re-apply 0006_wave3_indexes: %v", err)
+		t.Fatalf("re-apply migrations: %v", err)
 	}
 }

@@ -239,6 +239,10 @@ func (h *Handler) handleAdminTaxonomiesRoutes(writer http.ResponseWriter, reques
 }
 
 func (h *Handler) handleAdminMediaRoutes(writer http.ResponseWriter, request *http.Request, requestID string, subParts []string, user *domain.User) {
+	if len(subParts) == 1 && subParts[0] == "audio" {
+		h.handleAdminMediaAudioPush(writer, request, requestID, user)
+		return
+	}
 	if len(subParts) != 1 || subParts[0] != "covers" {
 		writeError(writer, requestID, http.StatusNotFound, "ROUTE_NOT_FOUND", "Route not found", nil)
 		return
@@ -335,6 +339,149 @@ func (h *Handler) handleAdminMediaRoutes(writer http.ResponseWriter, request *ht
 		Width:          meta.Width,
 		Height:         meta.Height,
 	}})
+}
+
+func (h *Handler) handleAdminMediaAudioPush(writer http.ResponseWriter, request *http.Request, requestID string, user *domain.User) {
+	if !requireMethod(writer, requestID, request, http.MethodPost) {
+		return
+	}
+	if !canManageContent(user.Role) {
+		writeError(writer, requestID, http.StatusForbidden, "FORBIDDEN", "Insufficient permissions to upload audio", nil)
+		return
+	}
+	extendDeadlines(writer, 4*time.Minute)
+
+	request.Body = http.MaxBytesReader(writer, request.Body, media.MaxAudioUploadBytes+(1<<20))
+	if err := request.ParseMultipartForm(media.MaxAudioUploadBytes); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(writer, requestID, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "Audio exceeds 50MB limit", nil)
+			return
+		}
+		writeError(writer, requestID, http.StatusBadRequest, "INVALID_AUDIO_FILE", "Invalid multipart form", nil)
+		return
+	}
+	if request.MultipartForm != nil {
+		defer func() { _ = request.MultipartForm.RemoveAll() }()
+	}
+
+	storySlug := strings.TrimSpace(request.FormValue("storySlug"))
+	chapterSlug := strings.TrimSpace(request.FormValue("chapterSlug"))
+	if storySlug == "" || chapterSlug == "" {
+		writeError(writer, requestID, http.StatusBadRequest, "INVALID_INPUT", "storySlug and chapterSlug are required", nil)
+		return
+	}
+
+	chapter, found, err := h.admin.GetAdminChapter(request.Context(), storySlug, chapterSlug)
+	if err != nil {
+		handleAdminError(writer, requestID, err)
+		return
+	}
+	if !found || chapter.DeletedAt != nil {
+		writeError(writer, requestID, http.StatusNotFound, "CHAPTER_NOT_FOUND", "Chapter not found", nil)
+		return
+	}
+
+	voice := strings.TrimSpace(request.FormValue("voice"))
+	if voice != "" {
+		parsedVoice, voiceErr := media.ParseVoice(voice)
+		if voiceErr != nil {
+			writeError(writer, requestID, http.StatusBadRequest, "INVALID_VOICE", voiceErr.Error(), nil)
+			return
+		}
+		voice = parsedVoice
+	}
+
+	file, header, err := request.FormFile("file")
+	if err != nil {
+		writeError(writer, requestID, http.StatusBadRequest, "INVALID_AUDIO_FILE", "Audio file field 'file' is required", nil)
+		return
+	}
+	defer file.Close()
+
+	data, err := io.ReadAll(io.LimitReader(file, media.MaxAudioUploadBytes+1))
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(writer, requestID, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "Audio exceeds 50MB limit", nil)
+			return
+		}
+		writeError(writer, requestID, http.StatusBadRequest, "INVALID_AUDIO_FILE", "Failed to read audio file", nil)
+		return
+	}
+	if len(data) > media.MaxAudioUploadBytes {
+		writeError(writer, requestID, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "Audio exceeds 50MB limit", nil)
+		return
+	}
+
+	meta, err := media.ValidateAudio(data)
+	if err != nil {
+		if errors.Is(err, media.ErrAudioTooLarge) {
+			writeError(writer, requestID, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "Audio exceeds 50MB limit", nil)
+			return
+		}
+		writeError(writer, requestID, http.StatusBadRequest, "INVALID_AUDIO_FILE", err.Error(), nil)
+		return
+	}
+	if expectedSum := strings.TrimSpace(request.FormValue("checksumSha256")); expectedSum != "" && !strings.EqualFold(expectedSum, meta.ChecksumSHA256) {
+		writeError(writer, requestID, http.StatusBadRequest, "CHECKSUM_MISMATCH", "Uploaded audio checksum does not match checksumSha256", nil)
+		return
+	}
+
+	storageKey, _, savedMeta, err := h.audioStorage.SaveUpload(storySlug, chapterSlug, data)
+	if err != nil {
+		writeError(writer, requestID, http.StatusBadRequest, "INVALID_AUDIO_FILE", err.Error(), nil)
+		return
+	}
+
+	title := strings.TrimSpace(request.FormValue("title"))
+	if title == "" {
+		title = chapter.Title
+	}
+	durationSec := savedMeta.DurationSeconds
+	if rawDur := strings.TrimSpace(request.FormValue("durationSeconds")); rawDur != "" {
+		if parsedDur, parseErr := strconv.Atoi(rawDur); parseErr == nil && parsedDur > 0 {
+			durationSec = parsedDur
+		}
+	}
+	origName := chapterSlug + "." + savedMeta.Ext
+	if header != nil && strings.TrimSpace(header.Filename) != "" {
+		origName = header.Filename
+	}
+	var userID *int64
+	if user != nil {
+		userID = &user.ID
+	}
+
+	track, err := h.admin.UpsertChapterAudio(request.Context(), storySlug, chapterSlug, domain.AdminChapterAudioUpsertInput{
+		Title:           title,
+		Voice:           voice,
+		SourceType:      "upload",
+		MimeType:        savedMeta.MimeType,
+		ByteSize:        savedMeta.ByteSize,
+		DurationSeconds: durationSec,
+		StorageKey:      storageKey,
+		OriginalName:    origName,
+		ChecksumSHA256:  savedMeta.ChecksumSHA256,
+		ActorID:         userID,
+	})
+	if err != nil {
+		handleAdminError(writer, requestID, err)
+		return
+	}
+
+	_, _ = h.admin.RecordLocalPushTTSJob(
+		request.Context(),
+		storySlug,
+		chapterSlug,
+		voice,
+		savedMeta.Ext,
+		domain.ComputeTextChecksum(chapter.Title, chapter.ContentBody),
+		storageKey,
+		userID,
+	)
+	h.invalidateStory(request.Context(), storySlug)
+	writeJSON(writer, http.StatusCreated, map[string]any{"data": track})
 }
 
 func (h *Handler) handleAdminSchedulerRoutes(writer http.ResponseWriter, request *http.Request, requestID string, subParts []string, user *domain.User) {
