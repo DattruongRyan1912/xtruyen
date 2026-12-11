@@ -276,10 +276,19 @@ async function main() {
   });
   assert.equal(r.status, 0, "Admin Next.js build failed");
 
-  console.log(`2. Resetting isolated Postgres DB ${DB_NAME}...`);
+  console.log(`2. Resetting isolated Postgres DB ${DB_NAME} & Redis db 15...`);
   runPsql("postgres", `DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE);`);
   r = runPsql("postgres", `CREATE DATABASE ${DB_NAME};`);
   assert.equal(r.status, 0, `CREATE DATABASE ${DB_NAME} failed: ${r.stderr}`);
+  await new Promise((resolve) => {
+    const sock = net.connect(6379, "127.0.0.1", () => {
+      sock.write("*2\r\n$6\r\nSELECT\r\n$2\r\n15\r\n*1\r\n$7\r\nFLUSHDB\r\n*1\r\n$4\r\nQUIT\r\n");
+    });
+    sock.setTimeout(1500, () => { sock.destroy(); resolve(); });
+    sock.on("data", () => { sock.destroy(); resolve(); });
+    sock.on("error", () => resolve());
+  });
+  spawnSync("docker", ["exec", "xtruyen-redis-1", "redis-cli", "-n", "15", "FLUSHDB"], { stdio: "ignore" });
 
   const procs = [];
   const chromeUserDir = fs.mkdtempSync(path.join(os.tmpdir(), "wave3-chrome-"));
