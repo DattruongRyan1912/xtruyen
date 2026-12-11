@@ -162,6 +162,9 @@ async function navigateAndWait(cdp, url) {
     }
     await wait(100);
   }
+  await cdp.evaluate(
+    "new Promise((resolve) => { const done = () => requestAnimationFrame(() => requestAnimationFrame(resolve)); if (typeof requestIdleCallback === 'function') requestIdleCallback(done, { timeout: 1000 }); else setTimeout(done, 250); })"
+  ).catch(() => {});
   await wait(350);
 }
 
@@ -528,18 +531,60 @@ async function runTests() {
     }
     assert.equal(loggedIn, true, "A06 failed: live registration on /account must succeed without skipping");
 
-    // Bookmark story and confirm persistence after reload on /history/
+    // Bookmark story -> verify persistence on /account/ -> read chapter -> verify persistence on /history/
     await navigateAndWait(cdp, `${BASE_URL}${audioTargetHref}`);
-    await wait(250);
+    let bookmarkReady = false;
+    for (let i = 0; i < 30; i++) {
+      bookmarkReady = await cdp.evaluate(`Boolean(document.querySelector('.engagement-panel .button-secondary'))`);
+      if (bookmarkReady) break;
+      await wait(150);
+    }
+    assert.equal(bookmarkReady, true, "A07 failed: bookmark button must render for logged-in User A");
     await cdp.evaluate(`document.querySelector('.engagement-panel .button-secondary')?.click()`);
-    await wait(350);
+    let bookmarkedSaved = false;
+    for (let i = 0; i < 30; i++) {
+      bookmarkedSaved = await cdp.evaluate(`(document.querySelector('.engagement-panel .button-secondary')?.textContent || '').includes('บันทึกแล้ว')`);
+      if (bookmarkedSaved) break;
+      await wait(150);
+    }
+    assert.equal(bookmarkedSaved, true, "A07 failed: clicking bookmark must persist bookmarked state");
 
+    await navigateAndWait(cdp, `${BASE_URL}/account/`);
+    let bookmarksLoaded = false;
+    for (let i = 0; i < 30; i++) {
+      bookmarksLoaded = await cdp.evaluate(`(document.querySelector('.account-workspace .form-message')?.textContent || '').includes('พร้อมใช้งาน')`);
+      if (bookmarksLoaded) break;
+      await wait(150);
+    }
+    assert.equal(bookmarksLoaded, true, "A07 failed: User A /account workspace must finish loading bookmarks");
+    const accountBookmarkSaved = await cdp.evaluate(
+      `Array.from(document.querySelectorAll('.bookmark-list a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(audioTargetHref.replace(/\/$/, ''))}))`
+    );
+    assert.equal(accountBookmarkSaved, true, `A07 failed: User A /account must persist bookmarked story ${audioTargetHref}`);
+
+    // Open chapter while logged in to save reading progress, then verify persistence on /history/
+    await navigateAndWait(cdp, `${BASE_URL}${storyData.firstChapterHref}`);
+    await cdp.evaluate(`window.scrollTo({ top: 120, behavior: 'instant' })`);
+    const targetStorySlug = storyHref.replace(/^\/truyen\/|\/$/g, "");
+    let progressPersisted = false;
+    for (let i = 0; i < 30; i++) {
+      progressPersisted = await cdp.evaluate(`fetch('/v1/progress', { credentials: 'include' }).then((r) => r.ok ? r.json() : { data: [] }).then((j) => Array.isArray(j.data) && j.data.some((x) => x.storySlug === ${JSON.stringify(targetStorySlug)}))`).catch(() => false);
+      if (progressPersisted) break;
+      await wait(200);
+    }
+    assert.equal(progressPersisted, true, `A07 failed: reading progress API must persist ${targetStorySlug}`);
     await navigateAndWait(cdp, `${BASE_URL}/history/`);
+    let historyLoaded = false;
+    for (let i = 0; i < 30; i++) {
+      historyLoaded = await cdp.evaluate(`!((document.body.innerText || '').includes('กำลังโหลดประวัติการอ่าน'))`);
+      if (historyLoaded) break;
+      await wait(150);
+    }
+    assert.equal(historyLoaded, true, "A07 failed: User A /history must finish loading progress");
     const historyA = await cdp.evaluate(`({
-      text: document.body.innerText || '',
-      hasBookmarkedStory: Array.from(document.querySelectorAll('a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(audioTargetHref.replace(/\/$/, ''))})),
+      hasReadStory: Array.from(document.querySelectorAll('.history-list a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(storyHref.replace(/\/$/, ''))})),
     })`);
-    assert.equal(historyA.hasBookmarkedStory, true, `A07 failed: User A /history must persist bookmarked story ${audioTargetHref}`);
+    assert.equal(historyA.hasReadStory, true, `A07 failed: User A /history must persist reading progress for ${storyHref}`);
 
     // Cross-user isolation check with User B in a separate clean browser session
     const userB = await launchBrowser();
@@ -560,16 +605,26 @@ async function runTests() {
       })()`);
       let loggedInB = false;
       for (let i = 0; i < 30; i++) {
-        loggedInB = await userB.cdp.evaluate(`Boolean(document.querySelector('.account-workspace'))`);
+        loggedInB = await userB.cdp.evaluate(`(document.querySelector('.account-workspace .form-message')?.textContent || '').includes('พร้อมใช้งาน')`);
         if (loggedInB) break;
         await wait(150);
       }
-      assert.equal(loggedInB, true, "User B registration must succeed for isolation check");
-      await navigateAndWait(userB.cdp, `${BASE_URL}/history/`);
-      const historyBHasUserABookmark = await userB.cdp.evaluate(
-        `Array.from(document.querySelectorAll('a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(audioTargetHref.replace(/\/$/, ''))}))`
+      assert.equal(loggedInB, true, "User B registration and /account workspace load must succeed for isolation check");
+      const accountBHasUserABookmark = await userB.cdp.evaluate(
+        `Array.from(document.querySelectorAll('.bookmark-list a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(audioTargetHref.replace(/\/$/, ''))}))`
       );
-      assert.equal(historyBHasUserABookmark, false, "A07 failed: User B /history must NOT leak User A bookmarks");
+      assert.equal(accountBHasUserABookmark, false, "A07 failed: User B /account bookmarks must NOT leak User A bookmarks");
+
+      await navigateAndWait(userB.cdp, `${BASE_URL}/history/`);
+      for (let i = 0; i < 30; i++) {
+        const done = await userB.cdp.evaluate(`!((document.body.innerText || '').includes('กำลังโหลดประวัติการอ่าน'))`);
+        if (done) break;
+        await wait(150);
+      }
+      const historyBHasUserAProgress = await userB.cdp.evaluate(
+        `Array.from(document.querySelectorAll('.history-list a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(storyHref.replace(/\/$/, ''))}))`
+      );
+      assert.equal(historyBHasUserAProgress, false, "A07 failed: User B /history must NOT leak User A reading progress");
     } finally {
       userB.cleanup();
     }

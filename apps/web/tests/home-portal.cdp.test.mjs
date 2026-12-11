@@ -1020,7 +1020,7 @@ async function runTests() {
 
     await cdp.evaluate(`document.querySelector('.theme-toggle')?.click()`);
     await wait(950);
-    await cdp.evaluate(`Promise.all(document.getAnimations().map((a) => a.finished)).catch(() => {})`);
+    await cdp.evaluate(`Promise.race([Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming?.().iterations !== Infinity).map((a) => a.finished)), new Promise((r) => setTimeout(r, 1500))]).catch(() => {})`);
     const wcag2 = await checkWcagContrast();
     assert.notEqual(wcag2.theme, wcag1.theme);
     assert.ok(wcag2.textContrast >= 4.5, `WCAG AA failed for text (${wcag2.theme}): ${JSON.stringify(wcag2)}`);
