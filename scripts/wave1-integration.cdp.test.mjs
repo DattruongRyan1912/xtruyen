@@ -175,6 +175,9 @@ async function launchBrowser({ extraArgs = [] } = {}) {
   if (!target?.webSocketDebuggerUrl) {
     throw new Error(`No page target found in Chrome (stderr=${stderrBuf})`);
   }
+  const httpOrigin = wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*/, "");
+  // Keep a secondary about:blank page open so cross-origin OOPIF swaps never tear down the sole window loop on macOS headless Chrome.
+  await fetch(`${httpOrigin}/json/new?about:blank`, { method: "PUT" }).catch(() => {});
   const client = new CDPClient(target.webSocketDebuggerUrl);
   await client.connect();
   await client.send("Page.enable");
@@ -188,12 +191,25 @@ async function launchBrowser({ extraArgs = [] } = {}) {
     async dispose() {
       disposed = true;
       client.close();
+      const exited = new Promise((resolve) => {
+        if (proc.exitCode !== null || proc.signalCode !== null) return resolve();
+        proc.once("exit", resolve);
+        setTimeout(resolve, 1500);
+      });
       try {
-        proc.kill("SIGKILL");
+        proc.kill("SIGTERM");
       } catch {
         // ignore
       }
-      await new Promise((r) => setTimeout(r, 200));
+      await exited;
+      if (proc.exitCode === null && proc.signalCode === null) {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
       try {
         fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       } catch {
