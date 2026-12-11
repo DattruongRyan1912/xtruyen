@@ -8,18 +8,25 @@ import {
   getAdminChapters,
   getAdminStory,
   publicWebBase,
+  publishChapterNow,
 } from "@/lib/api";
 import { STUDIO_COPY } from "@/lib/copy.vi";
-import { canManageStories, canPublishOrDeleteStories } from "@/lib/permissions";
+import {
+  canManageStories,
+  canPublishOrDeleteStories,
+  canScheduleChapter,
+} from "@/lib/permissions";
 import type { AdminChapter, AdminChapterList, AdminStory } from "@/lib/types";
+import { formatScheduledShort } from "@/lib/wave2-helpers";
 import { useAdminUser } from "@/components/auth-guard";
 import { AdminDialog } from "@/components/dialog";
 import { useToast } from "@/components/toast-region";
-import { IconExternal, IconPlus } from "@/components/admin-icons";
+import { IconClock, IconExternal, IconPlus } from "@/components/admin-icons";
 
 type ChapterDialogState =
   | { kind: "bulk"; action: "publish" | "unpublish" | "delete" }
   | { kind: "delete"; chapter: AdminChapter }
+  | { kind: "publish-now"; chapter: AdminChapter }
   | null;
 
 export default function StoryChaptersPage({
@@ -33,6 +40,7 @@ export default function StoryChaptersPage({
 
   const allowManage = canManageStories(user.role);
   const allowPublishOrDelete = canPublishOrDeleteStories(user.role);
+  const allowSchedule = canScheduleChapter(user.role);
 
   const [story, setStory] = useState<AdminStory | null>(null);
   const [data, setData] = useState<AdminChapterList | null>(null);
@@ -116,6 +124,9 @@ export default function StoryChaptersPage({
           chapterSlugs: selectedSlugs,
         });
         toast.success(`Đã cập nhật ${res.updatedCount} chương thành công.`);
+      } else if (dialogState.kind === "publish-now") {
+        await publishChapterNow(slug, dialogState.chapter.slug);
+        toast.success(`Đã xuất bản ngay chương "${dialogState.chapter.title}".`);
       } else {
         await deleteAdminChapter(slug, dialogState.chapter.slug, reason);
         toast.success(`Đã xoá chương "${dialogState.chapter.title}".`);
@@ -172,6 +183,29 @@ export default function StoryChaptersPage({
         </div>
       )}
 
+      <div className="tab-strip" role="group" aria-label="Lọc nhanh trạng thái chương">
+        {[
+          { value: "", label: "Tất cả" },
+          { value: "public", label: "Công khai" },
+          { value: "draft", label: "Bản nháp" },
+          { value: "scheduled", label: "Hẹn giờ xuất bản" },
+          { value: "hidden", label: "Đã ẩn" },
+        ].map((tab) => (
+          <button
+            key={tab.value || "all"}
+            type="button"
+            className={`tab-pill ${visibility === tab.value ? "active" : ""}`}
+            aria-pressed={visibility === tab.value}
+            onClick={() => {
+              setVisibility(tab.value);
+              setPage(1);
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -210,6 +244,7 @@ export default function StoryChaptersPage({
             <option value="">Tất cả hiển thị</option>
             <option value="public">Công khai</option>
             <option value="draft">Bản nháp</option>
+            <option value="scheduled">Hẹn giờ xuất bản</option>
             <option value="hidden">Đã ẩn</option>
           </select>
         </div>
@@ -331,9 +366,19 @@ export default function StoryChaptersPage({
                         {isDeleted ? (
                           <span className="badge badge-deleted">Đã xoá</span>
                         ) : (
-                          <span className={`badge badge-${chapter.visibility}`}>
-                            {STUDIO_COPY.visibilityLabels[chapter.visibility] ?? chapter.visibility}
-                          </span>
+                          <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", gap: "0.25rem" }}>
+                            <span className={`badge badge-${chapter.visibility}`}>
+                              {STUDIO_COPY.visibilityLabels[chapter.visibility] ?? chapter.visibility}
+                            </span>
+                            {chapter.scheduledPublishAt && chapter.visibility === "draft" && (
+                              <span className="badge badge-scheduled tabular-nums">
+                                <IconClock size={12} />
+                                <span>
+                                  Hẹn giờ · {formatScheduledShort(chapter.scheduledPublishAt)}
+                                </span>
+                              </span>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td style={{ color: "var(--muted)" }} className="tabular-nums">
@@ -341,6 +386,19 @@ export default function StoryChaptersPage({
                       </td>
                       <td style={{ textAlign: "right" }}>
                         <div className="row-actions">
+                          {allowSchedule &&
+                            !isDeleted &&
+                            chapter.visibility === "draft" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDialogState({ kind: "publish-now", chapter })
+                                }
+                                className="btn btn-success-outline btn-sm"
+                              >
+                                Xuất bản ngay
+                              </button>
+                            )}
                           <Link
                             href={`/admin/stories/${slug}/chapters/${chapter.slug}/edit`}
                             className="btn btn-secondary btn-sm"
@@ -415,6 +473,8 @@ export default function StoryChaptersPage({
         title={
           dialogState?.kind === "delete"
             ? `Xoá chương "${dialogState.chapter.title}"`
+            : dialogState?.kind === "publish-now"
+            ? `Xuất bản ngay "${dialogState.chapter.title}"`
             : dialogState?.kind === "bulk"
             ? dialogState.action === "publish"
               ? `Công khai ${selectedSlugs.length} chương đã chọn`
@@ -426,12 +486,16 @@ export default function StoryChaptersPage({
         description={
           dialogState?.kind === "delete"
             ? "Chương sẽ bị xoá mềm và ẩn khỏi mục lục độc giả."
+            : dialogState?.kind === "publish-now"
+            ? "Chương sẽ được công khai ngay lập tức và huỷ lịch hẹn giờ (nếu có)."
             : "Thao tác hàng loạt sẽ áp dụng cho toàn bộ chương bạn đã đánh dấu."
         }
         confirmLabel={
           dialogState?.kind === "delete" ||
           (dialogState?.kind === "bulk" && dialogState.action === "delete")
             ? "Xác nhận xoá"
+            : dialogState?.kind === "publish-now"
+            ? "Xuất bản ngay"
             : "Xác nhận thực hiện"
         }
         cancelLabel="Huỷ bỏ"

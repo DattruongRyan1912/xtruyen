@@ -4,6 +4,32 @@ export type Taxonomy = {
   slug: string;
 };
 
+export type TaxonomyKind = "genres" | "authors" | "tags";
+
+export type AdminTaxonomyItem = {
+  id: string;
+  slug: string;
+  name: string;
+  description?: string;
+  storyCount: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AdminTaxonomyList = {
+  items: AdminTaxonomyItem[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+};
+
+export type AdminTaxonomyInput = {
+  name: string;
+  slug?: string;
+  description?: string;
+};
+
 export type User = {
   id: number;
   email: string;
@@ -19,6 +45,11 @@ export type AdminDashboardStats = {
   pendingComments: number;
   totalViews: number;
   newFeedbackCount: number;
+  scheduledChapters?: number;
+  totalAudioTracks?: number;
+  totalGenres?: number;
+  totalAuthors?: number;
+  totalTags?: number;
 };
 
 export type AdminStory = {
@@ -31,6 +62,7 @@ export type AdminStory = {
   coverAlt?: string;
   author: string;
   genres: Taxonomy[];
+  tags?: Array<Taxonomy | string>;
   status: string;
   visibility: "public" | "draft" | "hidden";
   featured: boolean;
@@ -45,6 +77,17 @@ export type AdminStory = {
   createdAt: string;
   updatedAt: string;
   deletedAt?: string;
+};
+
+export type AdminCoverUpload = {
+  id: string;
+  url: string;
+  storageKey: string;
+  mimeType: string;
+  byteSize: number;
+  checksumSha256: string;
+  width: number;
+  height: number;
 };
 
 export type AdminStoryList = {
@@ -87,6 +130,8 @@ export type AdminChapter = {
   deletedAt?: string;
 };
 
+export type AdminChapterSummary = AdminChapter;
+
 export type AdminChapterDetail = AdminChapter & {
   contentBody: string;
 };
@@ -107,8 +152,48 @@ export type AdminChapterInput = {
   contentFormat?: string;
   wordCount?: number;
   visibility: "public" | "draft" | "hidden";
-  scheduledPublishAt?: string;
+  scheduledPublishAt?: string | null;
   publishedAt?: string;
+};
+
+export type AudioVoice = {
+  id: string;
+  shortId: string;
+  label: string;
+  language: string;
+};
+
+export type AdminAudioTrack = {
+  id: string;
+  storyId: string;
+  storySlug: string;
+  storyTitle: string;
+  chapterId: string;
+  chapterSlug: string;
+  chapterTitle: string;
+  chapterNumber: number;
+  title: string;
+  voice: string;
+  sourceType: string;
+  mimeType: string;
+  byteSize: number;
+  durationSeconds: number;
+  status: string;
+  streamUrl: string;
+  updatedAt: string;
+};
+
+export type AdminAudioList = {
+  items: AdminAudioTrack[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+};
+
+export type ChapterAudioStatus = {
+  exists: boolean;
+  track: AdminAudioTrack | null;
 };
 
 export type AdminBulkChapterInput = {

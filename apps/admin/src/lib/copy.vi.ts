@@ -17,6 +17,16 @@ export const STUDIO_COPY = {
     draft: "Bản nháp",
     hidden: "Đã ẩn",
     deleted: "Đã xoá",
+    scheduled: "Hẹn giờ",
+  } as Record<string, string>,
+  taxonomyKindLabels: {
+    genres: "Thể loại",
+    authors: "Tác giả",
+    tags: "Thẻ",
+  } as Record<string, string>,
+  audioSourceLabels: {
+    tts: "Giọng đọc TTS",
+    upload: "Tải lên",
   } as Record<string, string>,
   commentStatusLabels: {
     pending: "Chờ duyệt",

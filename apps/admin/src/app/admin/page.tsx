@@ -8,22 +8,32 @@ import {
   getAdminStories,
 } from "@/lib/api";
 import { STUDIO_COPY } from "@/lib/copy.vi";
-import { canManageStories, canModerateComments } from "@/lib/permissions";
+import {
+  canManageAudio,
+  canManageStories,
+  canManageTaxonomies,
+  canModerateComments,
+} from "@/lib/permissions";
 import type { AdminComment, AdminDashboardStats, AdminStory } from "@/lib/types";
 import { useAdminUser } from "@/components/auth-guard";
 import {
   IconBook,
+  IconClock,
   IconComments,
   IconEye,
+  IconHeadphones,
   IconInbox,
   IconLayers,
   IconPlus,
+  IconTag,
   IconUsers,
 } from "@/components/admin-icons";
 
 export default function AdminDashboardPage() {
   const user = useAdminUser();
   const allowStories = canManageStories(user.role);
+  const allowTaxonomies = canManageTaxonomies(user.role);
+  const allowAudio = canManageAudio(user.role);
   const allowComments = canModerateComments(user.role);
 
   const [stats, setStats] = useState<AdminDashboardStats | null>(null);
@@ -193,6 +203,51 @@ export default function AdminDashboardPage() {
                   : "Chưa có phản hồi tồn đọng"}
               </div>
             </div>
+
+            <div className="stat-card">
+              <div className="stat-card-top">
+                <span className="stat-label">Chương hẹn giờ</span>
+                <IconClock size={18} />
+              </div>
+              <div className="stat-value tabular-nums">
+                {(stats.scheduledChapters ?? 0).toLocaleString("vi-VN")}
+              </div>
+              <div className="stat-subtext">
+                {(stats.scheduledChapters ?? 0) > 0
+                  ? "Đang chờ tự động xuất bản"
+                  : "Chưa có lịch xuất bản mới"}
+              </div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-card-top">
+                <span className="stat-label">Track Audio</span>
+                <IconHeadphones size={18} />
+              </div>
+              <div className="stat-value tabular-nums">
+                {(stats.totalAudioTracks ?? 0).toLocaleString("vi-VN")}
+              </div>
+              <div className="stat-subtext">Giọng đọc TTS &amp; tệp tải lên</div>
+            </div>
+
+            <div className="stat-card">
+              <div className="stat-card-top">
+                <span className="stat-label">Phân loại</span>
+                <IconTag size={18} />
+              </div>
+              <div className="stat-value tabular-nums">
+                {(
+                  (stats.totalGenres ?? 0) +
+                  (stats.totalAuthors ?? 0) +
+                  (stats.totalTags ?? 0)
+                ).toLocaleString("vi-VN")}
+              </div>
+              <div className="stat-subtext tabular-nums">
+                {(stats.totalGenres ?? 0).toLocaleString("vi-VN")} thể loại ·{" "}
+                {(stats.totalAuthors ?? 0).toLocaleString("vi-VN")} tác giả ·{" "}
+                {(stats.totalTags ?? 0).toLocaleString("vi-VN")} thẻ
+              </div>
+            </div>
           </div>
 
           <section aria-label="Lối tắt tác vụ">
@@ -221,6 +276,28 @@ export default function AdminDashboardPage() {
                     </div>
                   </Link>
                 </>
+              )}
+              {allowTaxonomies && (
+                <Link href="/admin/taxonomy" className="action-card">
+                  <span className="action-card-icon">
+                    <IconTag size={18} />
+                  </span>
+                  <div>
+                    <h3>Phân loại (Taxonomy)</h3>
+                    <p>Quản lý danh mục thể loại, tác giả và thẻ nội dung toàn hệ thống.</p>
+                  </div>
+                </Link>
+              )}
+              {allowAudio && (
+                <Link href="/admin/audio" className="action-card">
+                  <span className="action-card-icon">
+                    <IconHeadphones size={18} />
+                  </span>
+                  <div>
+                    <h3>Kho Audio &amp; TTS</h3>
+                    <p>Tổng hợp giọng đọc AI và tải lên tệp audio cho từng chương truyện.</p>
+                  </div>
+                </Link>
               )}
               {allowComments && (
                 <Link href="/admin/comments" className="action-card">

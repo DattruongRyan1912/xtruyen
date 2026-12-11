@@ -6,7 +6,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { logout, publicWebBase, purgeAdminCache } from "@/lib/api";
 import { formatRoleLabel, STUDIO_COPY } from "@/lib/copy.vi";
 import {
+  canManageAudio,
   canManageStories,
+  canManageTaxonomies,
   canModerateComments,
   canPurgeCache,
 } from "@/lib/permissions";
@@ -18,15 +20,19 @@ import {
   IconComments,
   IconDashboard,
   IconExternal,
+  IconHeadphones,
   IconLogOut,
   IconMenu,
   IconPlus,
+  IconTag,
   IconX,
   IconZap,
 } from "@/components/admin-icons";
 
 function getBreadcrumb(pathname: string): string {
   if (pathname === "/admin") return "Tổng quan";
+  if (pathname === "/admin/taxonomy") return "Phân loại (Taxonomy)";
+  if (pathname === "/admin/audio") return "Kho Audio & TTS";
   if (pathname === "/admin/stories") return "Kho truyện";
   if (pathname === "/admin/stories/new") return "Đăng truyện mới";
   if (pathname.includes("/chapters/new")) return "Thêm chương mới";
@@ -49,6 +55,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const [loggingOut, setLoggingOut] = useState(false);
 
   const allowStories = canManageStories(user.role);
+  const allowTaxonomies = canManageTaxonomies(user.role);
+  const allowAudio = canManageAudio(user.role);
   const allowComments = canModerateComments(user.role);
   const allowPurge = canPurgeCache(user.role);
 
@@ -132,30 +140,54 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <span>Tổng quan</span>
           </Link>
 
-          {allowStories && (
+          {(allowStories || allowTaxonomies || allowAudio) && (
             <>
               <div className="studio-nav-section">Quản lý nội dung</div>
-              <Link
-                href="/admin/stories"
-                className={`studio-nav-item ${
-                  pathname === "/admin/stories" ||
-                  (pathname.startsWith("/admin/stories/") && pathname !== "/admin/stories/new")
-                    ? "active"
-                    : ""
-                }`}
-                onClick={() => setMobileOpen(false)}
-              >
-                <IconBook size={17} />
-                <span>Kho truyện</span>
-              </Link>
-              <Link
-                href="/admin/stories/new"
-                className={`studio-nav-item ${pathname === "/admin/stories/new" ? "active" : ""}`}
-                onClick={() => setMobileOpen(false)}
-              >
-                <IconPlus size={17} />
-                <span>Đăng truyện mới</span>
-              </Link>
+              {allowStories && (
+                <>
+                  <Link
+                    href="/admin/stories"
+                    className={`studio-nav-item ${
+                      pathname === "/admin/stories" ||
+                      (pathname.startsWith("/admin/stories/") && pathname !== "/admin/stories/new")
+                        ? "active"
+                        : ""
+                    }`}
+                    onClick={() => setMobileOpen(false)}
+                  >
+                    <IconBook size={17} />
+                    <span>Kho truyện</span>
+                  </Link>
+                  <Link
+                    href="/admin/stories/new"
+                    className={`studio-nav-item ${pathname === "/admin/stories/new" ? "active" : ""}`}
+                    onClick={() => setMobileOpen(false)}
+                  >
+                    <IconPlus size={17} />
+                    <span>Đăng truyện mới</span>
+                  </Link>
+                </>
+              )}
+              {allowTaxonomies && (
+                <Link
+                  href="/admin/taxonomy"
+                  className={`studio-nav-item ${pathname === "/admin/taxonomy" ? "active" : ""}`}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <IconTag size={17} />
+                  <span>Phân loại (Taxonomy)</span>
+                </Link>
+              )}
+              {allowAudio && (
+                <Link
+                  href="/admin/audio"
+                  className={`studio-nav-item ${pathname === "/admin/audio" ? "active" : ""}`}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <IconHeadphones size={17} />
+                  <span>Kho Audio & TTS</span>
+                </Link>
+              )}
             </>
           )}
 
