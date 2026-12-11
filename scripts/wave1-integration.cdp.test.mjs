@@ -34,6 +34,7 @@ class CDPClient {
     this.sessionId = null;
     this.nextId = 1;
     this.pending = new Map();
+    this.events = [];
     this.ws = null;
   }
 
@@ -45,6 +46,9 @@ class CDPClient {
     });
     this.ws.addEventListener("message", (event) => {
       const msg = JSON.parse(event.data);
+      if (msg.method) {
+        this.events.push(msg);
+      }
       if (msg.method === "Target.detachedFromTarget" && msg.params?.sessionId === this.sessionId) {
         this.sessionId = null;
       } else if (msg.method === "Target.attachedToTarget" && msg.params?.targetInfo?.type === "page") {
@@ -191,6 +195,7 @@ async function launchBrowser({ extraArgs = [] } = {}) {
   await client.send("Runtime.enable");
   await client.send("DOM.enable");
   await client.send("Network.enable");
+  await client.send("Performance.enable");
   await client.send("Page.bringToFront");
   await client.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 
@@ -215,8 +220,22 @@ async function launchBrowser({ extraArgs = [] } = {}) {
 }
 
 async function navigate(client, url) {
-  await client.send("Page.navigate", { url });
-  await client.waitFor(`document.readyState === "complete"`, 15000);
+  client.events.length = 0;
+  const nav = await client.send("Page.navigate", { url });
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const loaded = client.events.some(
+      (e) =>
+        e.method === "Page.loadEventFired" ||
+        (e.method === "Page.frameStoppedLoading" && (!nav?.frameId || e.params?.frameId === nav.frameId))
+    );
+    if (loaded) {
+      const ready = await client.evaluate("document.readyState").catch(() => "loading");
+      if (ready === "complete") return;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await client.waitFor(`document.readyState === "complete"`, 5000);
 }
 
 async function loginViaUI(client, loginUrl, email, password) {
