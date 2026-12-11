@@ -237,10 +237,10 @@ export default function AdminTranslationsPage() {
           aria-label="Lệnh đồng bộ AGY CLI cục bộ"
         >
 {`# 1. Kéo các chương chờ dịch về máy cục bộ
-node scripts/agy-translate-sync.mjs pull --story <story-slug> --limit 20
+node scripts/agy-translate-sync.mjs pull --out pending.json --story <story-slug> --limit 20
 
 # 2. Đẩy bản dịch đã hoàn thiện lên Studio (tự kiểm tra version lock)
-node scripts/agy-translate-sync.mjs push --story <story-slug>`}
+node scripts/agy-translate-sync.mjs push --in translated.json`}
         </pre>
       </section>
 
@@ -336,8 +336,7 @@ node scripts/agy-translate-sync.mjs push --story <story-slug>`}
           >
             <option value="">Tất cả nguồn</option>
             <option value="manual">Biên tập thủ công</option>
-            <option value="agy_cli">AGY CLI Sync</option>
-            <option value="local_sync">Đồng bộ cục bộ</option>
+            <option value="agy_cli_local">AGY CLI (Local)</option>
           </select>
         </div>
 

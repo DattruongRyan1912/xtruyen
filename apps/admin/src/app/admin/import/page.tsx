@@ -36,6 +36,7 @@ function getImportStatusBadgeClass(status?: string): string {
     case "conflict":
     case "failed":
       return "badge-rejected";
+    case "previewed":
     case "preview":
     case "partial":
     case "skipped":
@@ -526,7 +527,7 @@ export default function AdminImportPage() {
               }}
             >
               <option value="">Tất cả trạng thái</option>
-              <option value="preview">Chờ xác nhận</option>
+              <option value="previewed">Chờ xác nhận</option>
               <option value="committed">Đã nhập (Nháp)</option>
               <option value="partial">Nhập một phần</option>
               <option value="failed">Thất bại</option>

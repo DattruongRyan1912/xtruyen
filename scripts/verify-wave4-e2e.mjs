@@ -679,6 +679,11 @@ async function main() {
     assert.equal(pullRes.status, 0, `agy-translate-sync pull failed: ${pullRes.stderr}`);
     const pulledJson = JSON.parse(fs.readFileSync(pullOutPath, "utf8"));
     assert.ok(Array.isArray(pulledJson.items) && pulledJson.items.length >= 1, "Expected pending translation items from pull");
+    assert.equal(
+      pulledJson.items.every((item) => item.storySlug === importedSlug),
+      true,
+      `agy-translate-sync pull --story ${importedSlug} returned items from other stories`
+    );
 
     const translatedPayload = pulledJson.items.map((item) => ({
       storySlug: item.storySlug,
@@ -687,7 +692,7 @@ async function main() {
       translatedTitle: `บทแปลไทย ${item.chapterSlug}`,
       translatedText: `เนื้อหาแปลภาษาไทยสำหรับ ${item.chapterSlug} จาก AGY CLI`,
       sourceChecksum: item.sourceChecksum,
-      expectedVersion: item.expectedVersion,
+      currentVersion: item.currentVersion,
     }));
     fs.writeFileSync(pushInPath, JSON.stringify(translatedPayload, null, 2), "utf8");
 
@@ -707,7 +712,7 @@ async function main() {
     const pushOut = JSON.parse(pushRes.stdout.trim());
     assert.ok(pushOut.accepted.length >= 1, `Expected accepted translation items from push: ${pushRes.stdout}`);
 
-    // Switch language filter to 'th', open chuong-2 editor, and approve via AdminDialog [role="dialog"]
+    // Filter by 'th' + source 'agy_cli_local', open chuong-1 in UI to verify draft-approve guard + real Lưu nháp / Gửi duyệt buttons, then approve chuong-2 with non-empty reason note
     await cdp.send("Page.reload", { ignoreCache: true });
     await waitFor(() => cdp.eval(`document.querySelectorAll('main select').length > 0`), "translations filter controls");
     await cdp.eval(`(() => {
@@ -720,17 +725,54 @@ async function main() {
       langSelect.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await waitFor(() => cdp.eval(`document.body.innerText.includes('chuong-2')`), "chuong-2 translation row visible");
+
+    // Verify real UI save ("Lưu nháp") + submit for review ("Gửi duyệt") + draft approve guard via chuong-1
     await cdp.eval(`(() => {
-      const rows = Array.from(document.querySelectorAll('tbody tr'));
-      const targetRow = rows.find((tr) => (tr.textContent || '').includes('chuong-2'));
-      if (!targetRow) throw new Error('Row for chuong-2 not found');
-      const openBtn = targetRow.querySelector('button');
-      if (!openBtn) throw new Error('Edit button for chuong-2 not found');
-      openBtn.click();
+      const targetRow = Array.from(document.querySelectorAll('tbody tr')).find((tr) => (tr.textContent || '').includes('chuong-1'));
+      if (!targetRow) throw new Error('Row for chuong-1 not found');
+      targetRow.querySelector('button')?.click();
     })()`);
     await waitFor(
-      () => cdp.eval(`Array.from(document.querySelectorAll('button')).some(b => /phê duyệt bản dịch/i.test(b.textContent || ''))`),
-      "Phê duyệt bản dịch button in editor"
+      () => cdp.eval(`Boolean(document.querySelector('textarea')) && Array.from(document.querySelectorAll('button')).some(b => /lưu nháp/i.test(b.textContent || ''))`),
+      "chuong-1 bilingual editor"
+    );
+    const chuong1SaveRes = await cdp.eval(`(() => {
+      const approveBtn = Array.from(document.querySelectorAll('button')).find(b => /phê duyệt bản dịch/i.test(b.textContent || ''));
+      const draftApproveDisabled = Boolean(approveBtn && approveBtn.disabled);
+      const textareas = Array.from(document.querySelectorAll('textarea'));
+      const editTa = textareas[textareas.length - 1];
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(editTa, 'เนื้อหาฉบับร่างที่บันทึกผ่าน UI');
+      editTa.dispatchEvent(new Event('input', { bubbles: true }));
+      const saveBtn = Array.from(document.querySelectorAll('button')).find(b => /lưu nháp/i.test(b.textContent || ''));
+      if (!saveBtn) throw new Error('Lưu nháp button not found');
+      saveBtn.click();
+      return { draftApproveDisabled };
+    })()`);
+    assert.equal(chuong1SaveRes.draftApproveDisabled, true, "Approve button must be disabled while translation status is draft");
+    await waitFor(
+      () => cdp.eval(`(document.body.innerText || '').includes('Đã lưu bản nháp')`),
+      "UI Lưu nháp toast confirmation"
+    );
+    await cdp.eval(`(() => {
+      const reviewBtn = Array.from(document.querySelectorAll('button')).find(b => /gửi duyệt/i.test(b.textContent || ''));
+      if (!reviewBtn) throw new Error('Gửi duyệt button not found');
+      reviewBtn.click();
+    })()`);
+    await waitFor(
+      () => cdp.eval(`(document.body.innerText || '').includes('Đã gửi duyệt bản dịch')`),
+      "UI Gửi duyệt toast confirmation"
+    );
+
+    // Switch to chuong-2 and approve via AdminDialog WITH a non-empty reason note
+    await cdp.eval(`(() => {
+      const targetRow = Array.from(document.querySelectorAll('tbody tr')).find((tr) => (tr.textContent || '').includes('chuong-2'));
+      if (!targetRow) throw new Error('Row for chuong-2 not found');
+      targetRow.querySelector('button')?.click();
+    })()`);
+    await waitFor(
+      () => cdp.eval(`Array.from(document.querySelectorAll('button')).some(b => /phê duyệt bản dịch/i.test(b.textContent || '') && !b.disabled)`),
+      "enabled Phê duyệt bản dịch button for chuong-2"
     );
     await cdp.eval(`(() => {
       const btn = Array.from(document.querySelectorAll('button')).find(b => /phê duyệt bản dịch/i.test(b.textContent || ''));
@@ -741,7 +783,14 @@ async function main() {
       () => cdp.eval(`Boolean(document.querySelector('[role="dialog"] button[type="submit"]'))`),
       "AdminDialog for translation approval"
     );
-    await cdp.eval(`document.querySelector('[role="dialog"] button[type="submit"]').click()`);
+    await cdp.eval(`(() => {
+      const ta = document.querySelector('[role="dialog"] textarea');
+      if (ta) {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'Đã kiểm tra bản dịch Wave 4');
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      document.querySelector('[role="dialog"] button[type="submit"]').click();
+    })()`);
     await waitFor(
       () => cdp.eval(`!document.querySelector('[role="dialog"]') && /approved|đã phê duyệt|đã duyệt/i.test(document.body.innerText)`),
       "translation approved in UI"

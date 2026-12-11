@@ -78,6 +78,7 @@ export const STUDIO_COPY = {
     deleted: "Đã xoá",
   } as Record<string, string>,
   importStatusLabels: {
+    previewed: "Chờ xác nhận",
     preview: "Chờ xác nhận",
     ready: "Sẵn sàng",
     conflict: "Xung đột",
@@ -96,7 +97,8 @@ export const STUDIO_COPY = {
   } as Record<string, string>,
   translatorSourceLabels: {
     manual: "Biên tập thủ công",
-    agy_cli: "AGY CLI Sync",
+    agy_cli_local: "AGY CLI (Local)",
+    agy_cli: "AGY CLI (Local)",
     local_sync: "Đồng bộ cục bộ",
   } as Record<string, string>,
   ttsJobStatusLabels: {

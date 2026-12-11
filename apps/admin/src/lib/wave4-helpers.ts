@@ -156,7 +156,7 @@ export function canCommitImportBatch(
 }
 
 /**
- * Only super_admin and admin can approve non-empty translations.
+ * Only super_admin and admin can approve non-empty translations in needs_review status.
  */
 export function canApproveTranslation(
   role?: string | null,
@@ -165,7 +165,7 @@ export function canApproveTranslation(
   if (role !== "super_admin" && role !== "admin") {
     return false;
   }
-  if (!translation) {
+  if (!translation || translation.status !== "needs_review") {
     return false;
   }
   return (

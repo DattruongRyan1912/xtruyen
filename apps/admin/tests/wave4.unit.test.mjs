@@ -157,6 +157,14 @@ describe("NovellaThai Studio Wave 4 helpers, RBAC & API contract", () => {
     assert.equal(
       canApproveTranslation("admin", {
         translatedTitle: "Chương 1",
+        translatedContent: "Nội dung đã dịch nhưng đang ở bản nháp.",
+        status: "draft",
+      }),
+      false
+    );
+    assert.equal(
+      canApproveTranslation("admin", {
+        translatedTitle: "Chương 1",
         translatedContent: "",
         status: "draft",
       }),
@@ -343,13 +351,20 @@ describe("NovellaThai Studio Wave 4 helpers, RBAC & API contract", () => {
       });
       assert.equal(calls[9].init.method, "PUT");
       assert.equal(new Headers(calls[9].init.headers).get("X-CSRF-Token"), "csrf-wave4-token");
+      const saveBody = JSON.parse(String(calls[9].init.body));
+      assert.equal(saveBody.translatedText, "Nội dung");
+      assert.equal("translatedContent" in saveBody, false);
 
       await api.approveAdminTranslation("demo", "chuong-1", {
         language: "vi",
         expectedVersion: 4,
+        note: "Đã rà soát",
       });
       assert.ok(calls[11].url.endsWith("/v1/admin/translations/demo/chuong-1/approve"));
       assert.equal(new Headers(calls[11].init.headers).get("X-CSRF-Token"), "csrf-wave4-token");
+      const approveBody = JSON.parse(String(calls[11].init.body));
+      assert.equal("note" in approveBody, false);
+      assert.deepEqual(approveBody, { language: "vi", expectedVersion: 4 });
 
       await api.getTTSJobs({ status: "failed", storySlug: "demo", page: 1 });
       assert.ok(calls[12].url.includes("/v1/admin/tts/jobs?"));

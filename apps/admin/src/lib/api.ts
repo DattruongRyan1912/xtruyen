@@ -969,14 +969,19 @@ export async function saveAdminTranslation(
   chapterSlug: string,
   input: AdminTranslationSaveInput
 ): Promise<AdminTranslationDetail> {
+  const payload = {
+    language: input.language,
+    translatedTitle: input.translatedTitle,
+    translatedText: input.translatedContent,
+    translatorSource: input.translatorSource || "manual",
+    status: input.status,
+    expectedVersion: input.expectedVersion,
+  };
   const raw = await csrfRequest<AnyRecord>(
     `/v1/admin/translations/${encodeURIComponent(storySlug)}/${encodeURIComponent(chapterSlug)}`,
     {
       method: "PUT",
-      body: JSON.stringify({
-        ...input,
-        translatedText: input.translatedContent,
-      }),
+      body: JSON.stringify(payload),
     }
   );
   return normalizeTranslationDetail(raw);
@@ -987,13 +992,17 @@ export async function approveAdminTranslation(
   chapterSlug: string,
   input: AdminTranslationApproveInput
 ): Promise<AdminTranslationDetail> {
+  const payload = {
+    language: input.language,
+    expectedVersion: input.expectedVersion,
+  };
   const raw = await csrfRequest<AnyRecord>(
     `/v1/admin/translations/${encodeURIComponent(storySlug)}/${encodeURIComponent(
       chapterSlug
     )}/approve`,
     {
       method: "POST",
-      body: JSON.stringify(input),
+      body: JSON.stringify(payload),
     }
   );
   return normalizeTranslationDetail(raw);

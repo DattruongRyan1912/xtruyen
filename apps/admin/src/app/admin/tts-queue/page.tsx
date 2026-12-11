@@ -8,6 +8,7 @@ import {
   getAdminAudioVoices,
   getAdminChapters,
   getAdminStories,
+  getChapterAudioStreamUrl,
   getTTSJobs,
   pushLocalTTSAudio,
   retryTTSJob,
@@ -24,7 +25,6 @@ import type {
 import { formatByteSize, formatDuration } from "@/lib/wave2-helpers";
 import { formatDateTimeVi } from "@/lib/wave3-helpers";
 import {
-  buildLocalAudioStreamUrl,
   canCancelTTSJob,
   canRetryTTSJob,
   parseChapterSlugsInput,
@@ -43,9 +43,9 @@ const TTS_PROVIDERS = [
 ] as const;
 
 const FALLBACK_VOICES: AudioVoice[] = [
-  { id: "vi-VN-HoaiMyNeural", shortId: "hoaimy", label: "Hoài My (Nữ)", language: "vi-VN" },
-  { id: "vi-VN-NamMinhNeural", shortId: "namminh", label: "Nam Minh (Nam)", language: "vi-VN" },
-  { id: "synthetic-vi-female", shortId: "synthetic-vi", label: "Synthetic VI", language: "vi-VN" },
+  { id: "th-TH-PremwadeeNeural", shortId: "premwadee", label: "Premwadee (Nữ · Thái)", language: "th-TH" },
+  { id: "th-TH-NiwatNeural", shortId: "niwat", label: "Niwat (Nam · Thái)", language: "th-TH" },
+  { id: "vi-VN-HoaiMyNeural", shortId: "hoaimy", label: "Hoài My (Nữ · Việt)", language: "vi-VN" },
 ];
 
 function getTTSStatusBadgeClass(status?: string): string {
@@ -721,7 +721,7 @@ export default function AdminTTSQueuePage() {
                   const retryAllowed = canRetryTTSJob(user.role, job.status);
                   const cancelAllowed = canCancelTTSJob(user.role, job.status);
                   const streamSrc =
-                    job.streamUrl || buildLocalAudioStreamUrl(job.storySlug, job.chapterSlug);
+                    getChapterAudioStreamUrl(job.storySlug, job.chapterSlug) || job.streamUrl || "";
                   const isBusy = actionBusyId === job.id;
 
                   return (

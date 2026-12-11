@@ -56,7 +56,7 @@ async function runPull(opts, apiBase, token) {
   params.set("language", language);
   params.set("limit", String(limit));
   if (opts.story) {
-    params.set("story", opts.story);
+    params.set("story_slug", opts.story);
   }
 
   const url = `${apiBase}/v1/internal/translations/pending?${params.toString()}`;
@@ -122,9 +122,14 @@ async function runPush(opts, apiBase, token) {
       translatedText,
       sourceChecksum,
       expectedVersion,
+      currentVersion,
     } = item;
     if (!storySlug || !chapterSlug || typeof translatedTitle !== "string" || typeof translatedText !== "string") {
       throw new Error(`Item at index ${idx} missing required fields (storySlug, chapterSlug, translatedTitle, translatedText)`);
+    }
+    const resolvedVersion = Number(expectedVersion ?? currentVersion ?? 0);
+    if (!Number.isInteger(resolvedVersion) || resolvedVersion < 0) {
+      throw new Error(`Item at index ${idx} has invalid version (${String(expectedVersion ?? currentVersion)})`);
     }
     return {
       storySlug,
@@ -133,7 +138,7 @@ async function runPush(opts, apiBase, token) {
       translatedTitle,
       translatedText,
       sourceChecksum: sourceChecksum ?? "",
-      expectedVersion: Number(expectedVersion),
+      expectedVersion: resolvedVersion,
     };
   });
 
