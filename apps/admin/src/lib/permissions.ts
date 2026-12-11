@@ -63,6 +63,26 @@ export function canManageOperations(role?: string | null): boolean {
   return role === "super_admin" || role === "admin";
 }
 
+export function canManageImport(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin" || role === "editor";
+}
+
+export function canManageTranslations(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin" || role === "editor";
+}
+
+export function canApproveTranslations(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin";
+}
+
+export function canManageTTSQueue(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin" || role === "editor";
+}
+
+export function canViewPermissionsMatrix(role?: string | null): boolean {
+  return role === "super_admin" || role === "admin";
+}
+
 const ALL_USER_ROLES = ["reader", "editor", "moderator", "admin", "super_admin"] as const;
 const ADMIN_MANAGEABLE_ROLES = ["reader", "editor", "moderator"] as const;
 

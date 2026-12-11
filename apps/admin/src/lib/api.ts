@@ -17,19 +17,32 @@ import type {
   AdminFeedbackItem,
   AdminFeedbackList,
   AdminFeedbackUpdateInput,
+  AdminImportBatchDetail,
+  AdminImportBatchList,
+  AdminImportCommitResult,
+  AdminPermissionsMatrix,
   AdminPublishDueResult,
   AdminSeoStatus,
   AdminStory,
   AdminStoryInput,
   AdminStoryList,
+  AdminTTSEnqueueInput,
+  AdminTTSEnqueueResult,
+  AdminTTSJob,
+  AdminTTSJobList,
   AdminTaxonomyInput,
   AdminTaxonomyItem,
   AdminTaxonomyList,
+  AdminTranslationApproveInput,
+  AdminTranslationDetail,
+  AdminTranslationList,
+  AdminTranslationSaveInput,
   AdminUserDetail,
   AdminUserItem,
   AdminUserList,
   AudioVoice,
   ChapterAudioStatus,
+  ImportCommitMode,
   Taxonomy,
   TaxonomyKind,
   User,
@@ -696,4 +709,174 @@ export async function publishDueChapters(): Promise<AdminPublishDueResult> {
   return csrfRequest<AdminPublishDueResult>("/v1/admin/scheduler/publish-due", {
     method: "POST",
   });
+}
+
+// Wave 4: Import Pipeline
+export async function getImportBatches(
+  params: {
+    status?: string;
+    storySlug?: string;
+    q?: string;
+    page?: number;
+    limit?: number;
+  } = {}
+): Promise<AdminImportBatchList> {
+  const query = new URLSearchParams();
+  if (params.status) query.set("status", params.status);
+  if (params.storySlug) query.set("story_slug", params.storySlug);
+  if (params.q) query.set("q", params.q);
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  const qStr = query.toString();
+  return request<AdminImportBatchList>(`/v1/admin/import/batches${qStr ? `?${qStr}` : ""}`);
+}
+
+export async function getImportBatchDetail(id: string | number): Promise<AdminImportBatchDetail> {
+  return request<AdminImportBatchDetail>(
+    `/v1/admin/import/batches/${encodeURIComponent(String(id))}`
+  );
+}
+
+export async function previewImportBatch(formData: FormData): Promise<AdminImportBatchDetail> {
+  return csrfRequest<AdminImportBatchDetail>("/v1/admin/import/preview", {
+    method: "POST",
+    body: formData,
+  });
+}
+
+export async function commitImportBatch(
+  id: string | number,
+  mode: ImportCommitMode = "fail_on_conflict"
+): Promise<AdminImportCommitResult> {
+  return csrfRequest<AdminImportCommitResult>(
+    `/v1/admin/import/batches/${encodeURIComponent(String(id))}/commit`,
+    {
+      method: "POST",
+      body: JSON.stringify({ mode }),
+    }
+  );
+}
+
+// Wave 4: Bilingual Translations & Local AGY Sync
+export async function getAdminTranslations(
+  params: {
+    storySlug?: string;
+    language?: string;
+    status?: string;
+    translatorSource?: string;
+    q?: string;
+    page?: number;
+    limit?: number;
+  } = {}
+): Promise<AdminTranslationList> {
+  const query = new URLSearchParams();
+  if (params.storySlug) query.set("story_slug", params.storySlug);
+  if (params.language) query.set("language", params.language);
+  if (params.status) query.set("status", params.status);
+  if (params.translatorSource) query.set("translator_source", params.translatorSource);
+  if (params.q) query.set("q", params.q);
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  const qStr = query.toString();
+  return request<AdminTranslationList>(`/v1/admin/translations${qStr ? `?${qStr}` : ""}`);
+}
+
+export async function getAdminTranslationDetail(
+  storySlug: string,
+  chapterSlug: string,
+  language = "vi"
+): Promise<AdminTranslationDetail> {
+  const query = new URLSearchParams();
+  if (language) query.set("language", language);
+  const qStr = query.toString();
+  return request<AdminTranslationDetail>(
+    `/v1/admin/translations/${encodeURIComponent(storySlug)}/${encodeURIComponent(chapterSlug)}${
+      qStr ? `?${qStr}` : ""
+    }`
+  );
+}
+
+export async function saveAdminTranslation(
+  storySlug: string,
+  chapterSlug: string,
+  input: AdminTranslationSaveInput
+): Promise<AdminTranslationDetail> {
+  return csrfRequest<AdminTranslationDetail>(
+    `/v1/admin/translations/${encodeURIComponent(storySlug)}/${encodeURIComponent(chapterSlug)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function approveAdminTranslation(
+  storySlug: string,
+  chapterSlug: string,
+  input: AdminTranslationApproveInput
+): Promise<AdminTranslationDetail> {
+  return csrfRequest<AdminTranslationDetail>(
+    `/v1/admin/translations/${encodeURIComponent(storySlug)}/${encodeURIComponent(
+      chapterSlug
+    )}/approve`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+// Wave 4: TTS Queue & Local TTS Push
+export async function getTTSJobs(
+  params: {
+    status?: string;
+    storySlug?: string;
+    provider?: string;
+    q?: string;
+    page?: number;
+    limit?: number;
+  } = {}
+): Promise<AdminTTSJobList> {
+  const query = new URLSearchParams();
+  if (params.status) query.set("status", params.status);
+  if (params.storySlug) query.set("story_slug", params.storySlug);
+  if (params.provider) query.set("provider", params.provider);
+  if (params.q) query.set("q", params.q);
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  const qStr = query.toString();
+  return request<AdminTTSJobList>(`/v1/admin/tts/jobs${qStr ? `?${qStr}` : ""}`);
+}
+
+export async function enqueueTTSJobs(input: AdminTTSEnqueueInput): Promise<AdminTTSEnqueueResult> {
+  return csrfRequest<AdminTTSEnqueueResult>("/v1/admin/tts/jobs", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function retryTTSJob(id: string | number): Promise<AdminTTSJob> {
+  return csrfRequest<AdminTTSJob>(
+    `/v1/admin/tts/jobs/${encodeURIComponent(String(id))}/retry`,
+    { method: "POST" }
+  );
+}
+
+export async function cancelTTSJob(id: string | number): Promise<AdminTTSJob> {
+  return csrfRequest<AdminTTSJob>(
+    `/v1/admin/tts/jobs/${encodeURIComponent(String(id))}/cancel`,
+    { method: "POST" }
+  );
+}
+
+export async function pushLocalTTSAudio(formData: FormData): Promise<AdminAudioTrack> {
+  return csrfRequest<AdminAudioTrack>("/v1/admin/media/audio", {
+    method: "POST",
+    body: formData,
+  });
+}
+
+// Wave 4: Read-only RBAC Permissions Matrix
+export async function getPermissionsMatrix(): Promise<AdminPermissionsMatrix> {
+  return request<AdminPermissionsMatrix>("/v1/admin/permissions/matrix");
 }
