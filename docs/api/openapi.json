@@ -2,11 +2,19 @@
   "openapi": "3.1.0",
   "info": {
     "title": "XTruyen API",
-    "version": "0.2.0",
-    "description": "Public and private product contract for the synthetic XTruyen implementation. Enforces strict multi-origin CORS allowlists (CORS_ORIGIN CSV without wildcards), Origin validation before state-changing mutations (403 ORIGIN_FORBIDDEN), double-submit CSRF tokens (403 CSRF_REQUIRED/CSRF_INVALID), and COOKIE_DOMAIN-scoped SameSite=Lax cookies (Secure forced in production, HttpOnly on session)."
+    "version": "0.3.0",
+    "description": "Public and private product contract for the synthetic XTruyen / NovellaThai implementation. Enforces strict multi-origin CORS allowlists (CORS_ORIGIN CSV without wildcards), Origin validation before state-changing mutations (403 ORIGIN_FORBIDDEN), double-submit CSRF tokens (403 CSRF_REQUIRED/CSRF_INVALID), and COOKIE_DOMAIN-scoped SameSite=Lax cookies (Secure forced in production, HttpOnly on session)."
   },
   "servers": [{ "url": "http://localhost:8080" }],
-  "tags": [{ "name": "catalog" }, { "name": "reader" }, { "name": "auth" }, { "name": "engagement" }, { "name": "account" }, { "name": "admin" }],
+  "tags": [
+    { "name": "catalog" },
+    { "name": "reader" },
+    { "name": "auth" },
+    { "name": "engagement" },
+    { "name": "account" },
+    { "name": "admin" },
+    { "name": "internal" }
+  ],
   "paths": {
     "/healthz": { "get": { "tags": ["catalog"], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
     "/v1/home": { "get": { "tags": ["catalog"], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
@@ -16,7 +24,19 @@
     "/v1/stories/{slug}/chapters": { "get": { "tags": ["reader"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
     "/v1/stories/{slug}/chapters/{chapterSlug}": { "get": { "tags": ["reader"], "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
     "/v1/audio": { "get": { "tags": ["reader"], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
-    "/v1/audio/{slug}/{chapterSlug}/stream": { "get": { "tags": ["reader"], "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }, { "name": "Range", "in": "header", "schema": { "type": "string", "example": "bytes=0-1023" } }], "responses": { "200": { "description": "Synthetic WAV stream", "content": { "audio/wav": {} } }, "206": { "description": "Partial synthetic WAV stream", "content": { "audio/wav": {} } } } } },
+    "/v1/audio/{slug}/{chapterSlug}/stream": { "get": { "tags": ["reader"], "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }, { "name": "Range", "in": "header", "schema": { "type": "string", "example": "bytes=0-1023" } }], "responses": { "200": { "description": "Audio stream (WAV or uploaded MP3/WAV)", "content": { "audio/wav": {}, "audio/mpeg": {} } }, "206": { "description": "Partial audio stream", "content": { "audio/wav": {}, "audio/mpeg": {} } }, "404": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/media/covers/{filename}": {
+      "get": {
+        "tags": ["catalog"],
+        "summary": "Serve uploaded public story cover image with nosniff header",
+        "parameters": [{ "name": "filename", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-zA-Z0-9._-]+$" } }],
+        "responses": {
+          "200": { "description": "Image bytes", "content": { "image/png": {}, "image/jpeg": {}, "image/webp": {} } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/v1/auth/csrf": { "get": { "tags": ["auth"], "responses": { "200": { "$ref": "#/components/responses/Json" } } } },
     "/v1/auth/register": { "post": { "tags": ["auth"], "requestBody": { "$ref": "#/components/requestBodies/Credentials" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "400": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" } } } },
     "/v1/auth/login": { "post": { "tags": ["auth"], "requestBody": { "$ref": "#/components/requestBodies/Credentials" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "401": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" } } } },
@@ -34,27 +54,823 @@
     "/v1/stories/{slug}/rating": { "post": { "tags": ["engagement"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
     "/v1/stories/{slug}/comments": { "get": { "tags": ["engagement"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "responses": { "200": { "$ref": "#/components/responses/Json" } } }, "post": { "tags": ["engagement"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "202": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
     "/v1/feedback": { "post": { "tags": ["engagement"], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "202": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/internal/scheduler/publish-due": {
+      "post": {
+        "tags": ["internal"],
+        "summary": "Worker endpoint to publish scheduled due chapters",
+        "parameters": [{ "name": "X-Internal-Token", "in": "header", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "Due chapters published", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/PublishDueResult" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/stats": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Get studio dashboard KPI summary",
+        "responses": {
+          "200": { "$ref": "#/components/responses/Json" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/v1/admin/stories": { "post": { "tags": ["admin"], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "201": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
     "/v1/admin/stories/{slug}/chapters": { "post": { "tags": ["admin"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "201": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/admin/stories/{slug}/chapters/{chapterSlug}/publish-now": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Publish a draft or scheduled chapter immediately",
+        "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/Json" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/v1/admin/stories/{slug}/audio": { "post": { "tags": ["admin"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "201": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/admin/stories/{slug}/chapters/{chapterSlug}/audio": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Get chapter audio track status",
+        "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/Json" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "tags": ["admin"],
+        "summary": "Delete chapter audio track",
+        "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }],
+        "responses": {
+          "200": { "$ref": "#/components/responses/Json" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/stories/{slug}/chapters/{chapterSlug}/audio/synthesize": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Synthesize TTS audio for a chapter",
+        "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["voice"],
+                "properties": {
+                  "voice": { "type": "string" },
+                  "title": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "$ref": "#/components/responses/Json" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/stories/{slug}/chapters/{chapterSlug}/audio/upload": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Upload manual WAV/MP3 audio file for a chapter",
+        "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file"],
+                "properties": {
+                  "file": { "type": "string", "format": "binary" },
+                  "title": { "type": "string" },
+                  "voice": { "type": "string" },
+                  "durationSeconds": { "type": "integer", "minimum": 1 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "$ref": "#/components/responses/Json" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/stories/{slug}/chapters/{chapterSlug}/audio/stream": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Stream chapter audio (including draft chapters) with Range support",
+        "parameters": [{ "$ref": "#/components/parameters/Slug" }, { "$ref": "#/components/parameters/ChapterSlug" }],
+        "responses": {
+          "200": { "description": "Full audio stream", "content": { "audio/wav": {}, "audio/mpeg": {} } },
+          "206": { "description": "Partial audio stream", "content": { "audio/wav": {}, "audio/mpeg": {} } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/v1/admin/stories/{slug}/visibility": { "patch": { "tags": ["admin"], "parameters": [{ "$ref": "#/components/parameters/Slug" }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
-    "/v1/admin/comments/{id}": { "patch": { "tags": ["admin"], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } }
+    "/v1/admin/comments/{id}": { "patch": { "tags": ["admin"], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }], "requestBody": { "$ref": "#/components/requestBodies/Json" }, "responses": { "200": { "$ref": "#/components/responses/Json" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/admin/genres": { "get": { "tags": ["admin"], "responses": { "200": { "$ref": "#/components/responses/Json" }, "401": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/admin/authors": { "get": { "tags": ["admin"], "responses": { "200": { "$ref": "#/components/responses/Json" }, "401": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/admin/tags": { "get": { "tags": ["admin"], "responses": { "200": { "$ref": "#/components/responses/Json" }, "401": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" } } } },
+    "/v1/admin/taxonomies/{kind}": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "List paginated genres, authors, or tags",
+        "parameters": [
+          { "$ref": "#/components/parameters/TaxonomyKind" },
+          { "$ref": "#/components/parameters/Query" },
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" }
+        ],
+        "responses": {
+          "200": { "description": "Taxonomy list", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/AdminTaxonomyList" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "tags": ["admin"],
+        "summary": "Create a genre, author, or tag",
+        "parameters": [{ "$ref": "#/components/parameters/TaxonomyKind" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdminTaxonomyInput" } } }
+        },
+        "responses": {
+          "201": { "description": "Created taxonomy item", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/AdminTaxonomyItem" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/taxonomies/{kind}/{id}": {
+      "put": {
+        "tags": ["admin"],
+        "summary": "Update a genre, author, or tag",
+        "parameters": [
+          { "$ref": "#/components/parameters/TaxonomyKind" },
+          { "$ref": "#/components/parameters/ResourceId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdminTaxonomyInput" } } }
+        },
+        "responses": {
+          "200": { "description": "Updated taxonomy item", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/AdminTaxonomyItem" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "tags": ["admin"],
+        "summary": "Delete an unused taxonomy item (409 TAXONOMY_IN_USE if attached)",
+        "parameters": [
+          { "$ref": "#/components/parameters/TaxonomyKind" },
+          { "$ref": "#/components/parameters/ResourceId" }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/Json" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/media/covers": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Upload and verify a story cover image (PNG/JPEG/WebP, max 5MB)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file"],
+                "properties": { "file": { "type": "string", "format": "binary" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Uploaded cover metadata", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/AdminCoverUploadResult" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/scheduler/publish-due": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Trigger immediate scheduled chapter publishing",
+        "responses": {
+          "200": { "description": "Published due chapters", "content": { "application/json": { "schema": { "type": "object", "properties": { "data": { "$ref": "#/components/schemas/PublishDueResult" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/audio": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "List audio tracks in studio",
+        "parameters": [
+          { "$ref": "#/components/parameters/Query" },
+          { "name": "story_slug", "in": "query", "schema": { "type": "string" } },
+          { "name": "source_type", "in": "query", "schema": { "type": "string", "enum": ["synthetic", "tts", "upload"] } },
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/Json" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/audio/voices": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "List available TTS voices",
+        "responses": {
+          "200": { "$ref": "#/components/responses/Json" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/users": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "List users for admin management (sanitized without tokenHash/passwordHash)",
+        "parameters": [
+          { "$ref": "#/components/parameters/Query" },
+          { "name": "role", "in": "query", "schema": { "$ref": "#/components/schemas/UserRole" } },
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["active", "banned", "pending", "inactive"] } },
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" }
+        ],
+        "responses": {
+          "200": { "description": "Paginated user list", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminUserList" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/users/{id}": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Get user profile, active/revoked session metadata, and recent audit entries",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "responses": {
+          "200": { "description": "Sanitized user detail", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminUserDetail" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/users/{id}/role": {
+      "patch": {
+        "tags": ["admin"],
+        "summary": "Update a user's RBAC role with privilege boundary enforcement",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["role"],
+                "properties": {
+                  "role": { "$ref": "#/components/schemas/UserRole" },
+                  "reason": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Updated user", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminUserSummary" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/users/{id}/ban": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Ban a user with required reason and revoke all active sessions",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["reason"],
+                "properties": { "reason": { "type": "string", "minLength": 1 } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "User banned", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminUserSummary" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/users/{id}/unban": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Unban a user back to active status without restoring old sessions",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "reason": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "User unbanned", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminUserSummary" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/users/{id}/sessions/revoke": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Revoke one or all sessions for a user",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sessionId": { "type": "integer", "minimum": 1 },
+                  "all": { "type": "boolean" },
+                  "reason": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Revoked session count", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "type": "object", "required": ["revokedCount"], "properties": { "revokedCount": { "type": "integer", "minimum": 0 } } } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/feedback": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "List reader feedback and bug reports",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/FeedbackStatus" } },
+          { "name": "reportType", "in": "query", "schema": { "type": "string", "enum": ["content_error", "typo", "audio_error", "dead_link", "other"] } },
+          { "name": "priority", "in": "query", "schema": { "$ref": "#/components/schemas/FeedbackPriority" } },
+          { "$ref": "#/components/parameters/Query" },
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" }
+        ],
+        "responses": {
+          "200": { "description": "Paginated feedback list", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminFeedbackList" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/feedback/{id}": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Get full detail for a reader feedback item",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "responses": {
+          "200": { "description": "Feedback detail", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminFeedbackItem" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "patch": {
+        "tags": ["admin"],
+        "summary": "Update feedback status, priority, assignee, or resolution note (required for fixed/closed)",
+        "parameters": [{ "$ref": "#/components/parameters/NumericId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": { "$ref": "#/components/schemas/FeedbackStatus" },
+                  "priority": { "$ref": "#/components/schemas/FeedbackPriority" },
+                  "assigneeId": { "type": ["integer", "null"] },
+                  "resolutionNote": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Updated feedback item", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminFeedbackItem" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/logs": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Query redacted admin audit logs",
+        "parameters": [
+          { "name": "action", "in": "query", "schema": { "type": "string" } },
+          { "name": "resourceType", "in": "query", "schema": { "type": "string" } },
+          { "name": "actorId", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+          { "$ref": "#/components/parameters/Query" },
+          { "name": "from", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "to", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "$ref": "#/components/parameters/Page" },
+          { "$ref": "#/components/parameters/Limit" }
+        ],
+        "responses": {
+          "200": { "description": "Paginated audit logs", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminAuditLogList" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/analytics/overview": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Get daily traffic analytics, top stories, and live infrastructure health checks",
+        "parameters": [
+          { "name": "days", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 90, "default": 14 } }
+        ],
+        "responses": {
+          "200": { "description": "Analytics overview and subsystem health", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminAnalyticsOverview" } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/operations/seo": {
+      "get": {
+        "tags": ["admin"],
+        "summary": "Inspect sitemap URL inventory, robots disallow directives, and SEO readiness",
+        "responses": {
+          "200": { "description": "SEO operations summary", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "$ref": "#/components/schemas/AdminSeoOverview" } } } } } },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/v1/admin/cache/purge": {
+      "post": {
+        "tags": ["admin"],
+        "summary": "Purge public catalog cache and record audit log",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Cache purged", "content": { "application/json": { "schema": { "type": "object", "required": ["data"], "properties": { "data": { "type": "object", "required": ["purged"], "properties": { "purged": { "type": "boolean" } } } } } } } },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
   },
   "components": {
     "parameters": {
       "Slug": { "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } },
       "ChapterSlug": { "name": "chapterSlug", "in": "path", "required": true, "schema": { "type": "string" } },
+      "TaxonomyKind": { "name": "kind", "in": "path", "required": true, "schema": { "type": "string", "enum": ["genres", "authors", "tags"] } },
+      "ResourceId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      "NumericId": { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } },
+      "Query": { "name": "q", "in": "query", "schema": { "type": "string" } },
       "Page": { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
       "PageSize": { "name": "pageSize", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 50 } },
+      "Limit": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
       "Sort": { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["latest", "hot", "views", "chapters"] } }
     },
     "requestBodies": {
       "Json": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true } } } },
       "Credentials": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["email", "password"], "properties": { "email": { "type": "string", "format": "email" }, "password": { "type": "string", "minLength": 8, "maxLength": 72 } } } } } }
     },
+    "schemas": {
+      "UserRole": { "type": "string", "enum": ["reader", "editor", "moderator", "admin", "super_admin"] },
+      "FeedbackStatus": { "type": "string", "enum": ["new", "in_progress", "fixed", "closed", "spam"] },
+      "FeedbackPriority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] },
+      "AdminTaxonomyInput": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "slug": { "type": "string" },
+          "description": { "type": "string" }
+        }
+      },
+      "AdminTaxonomyItem": {
+        "type": "object",
+        "required": ["id", "slug", "name", "storyCount"],
+        "properties": {
+          "id": { "type": "string" },
+          "slug": { "type": "string" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "storyCount": { "type": "integer" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AdminTaxonomyList": {
+        "type": "object",
+        "required": ["items", "total", "page", "limit", "totalPages"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/AdminTaxonomyItem" } },
+          "total": { "type": "integer" },
+          "page": { "type": "integer" },
+          "limit": { "type": "integer" },
+          "totalPages": { "type": "integer" }
+        }
+      },
+      "AdminCoverUploadResult": {
+        "type": "object",
+        "required": ["id", "url", "storageKey", "mimeType", "byteSize", "checksumSha256"],
+        "properties": {
+          "id": { "type": "string" },
+          "url": { "type": "string" },
+          "storageKey": { "type": "string" },
+          "mimeType": { "type": "string" },
+          "byteSize": { "type": "integer" },
+          "checksumSha256": { "type": "string" },
+          "width": { "type": "integer" },
+          "height": { "type": "integer" }
+        }
+      },
+      "PublishDueResult": {
+        "type": "object",
+        "required": ["publishedCount", "storySlugs", "chapterIds"],
+        "properties": {
+          "publishedCount": { "type": "integer" },
+          "storySlugs": { "type": "array", "items": { "type": "string" } },
+          "chapterIds": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "AdminUserSummary": {
+        "type": "object",
+        "required": ["id", "email", "role", "status", "createdAt"],
+        "properties": {
+          "id": { "type": "integer" },
+          "email": { "type": "string", "format": "email" },
+          "role": { "$ref": "#/components/schemas/UserRole" },
+          "status": { "type": "string", "enum": ["active", "banned", "pending", "inactive"] },
+          "activeSessionCount": { "type": "integer" },
+          "lastActiveAt": { "type": ["string", "null"], "format": "date-time" },
+          "bannedAt": { "type": ["string", "null"], "format": "date-time" },
+          "banReason": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AdminUserSession": {
+        "type": "object",
+        "required": ["id", "createdAt", "expiresAt"],
+        "properties": {
+          "id": { "type": "integer" },
+          "ipAddress": { "type": ["string", "null"] },
+          "userAgent": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "lastUsedAt": { "type": ["string", "null"], "format": "date-time" },
+          "expiresAt": { "type": "string", "format": "date-time" },
+          "revokedAt": { "type": ["string", "null"], "format": "date-time" },
+          "active": { "type": "boolean" }
+        }
+      },
+      "AdminUserDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/AdminUserSummary" },
+          {
+            "type": "object",
+            "properties": {
+              "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/AdminUserSession" } },
+              "recentAudits": { "type": "array", "items": { "$ref": "#/components/schemas/AdminAuditLogItem" } }
+            }
+          }
+        ]
+      },
+      "AdminUserList": {
+        "type": "object",
+        "required": ["items", "total", "page", "limit", "totalPages"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/AdminUserSummary" } },
+          "total": { "type": "integer" },
+          "page": { "type": "integer" },
+          "limit": { "type": "integer" },
+          "totalPages": { "type": "integer" }
+        }
+      },
+      "AdminFeedbackItem": {
+        "type": "object",
+        "required": ["id", "category", "body", "status", "priority", "createdAt"],
+        "properties": {
+          "id": { "type": "integer" },
+          "email": { "type": ["string", "null"] },
+          "category": { "type": "string" },
+          "reportType": { "type": "string" },
+          "targetType": { "type": "string" },
+          "storySlug": { "type": ["string", "null"] },
+          "chapterSlug": { "type": ["string", "null"] },
+          "body": { "type": "string" },
+          "status": { "$ref": "#/components/schemas/FeedbackStatus" },
+          "priority": { "$ref": "#/components/schemas/FeedbackPriority" },
+          "assigneeId": { "type": ["integer", "null"] },
+          "assigneeEmail": { "type": ["string", "null"] },
+          "resolutionNote": { "type": ["string", "null"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "resolvedAt": { "type": ["string", "null"], "format": "date-time" },
+          "closedAt": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "AdminFeedbackList": {
+        "type": "object",
+        "required": ["items", "total", "page", "limit", "totalPages"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/AdminFeedbackItem" } },
+          "total": { "type": "integer" },
+          "page": { "type": "integer" },
+          "limit": { "type": "integer" },
+          "totalPages": { "type": "integer" }
+        }
+      },
+      "AdminAuditLogItem": {
+        "type": "object",
+        "required": ["id", "action", "resourceType", "createdAt"],
+        "properties": {
+          "id": { "type": "integer" },
+          "actorId": { "type": ["integer", "null"] },
+          "actorEmail": { "type": ["string", "null"] },
+          "actorRole": { "type": ["string", "null"] },
+          "action": { "type": "string" },
+          "resourceType": { "type": "string" },
+          "resourceId": { "type": ["string", "null"] },
+          "requestId": { "type": ["string", "null"] },
+          "changes": { "type": "object", "additionalProperties": true },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AdminAuditLogList": {
+        "type": "object",
+        "required": ["items", "total", "page", "limit", "totalPages"],
+        "properties": {
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/AdminAuditLogItem" } },
+          "total": { "type": "integer" },
+          "page": { "type": "integer" },
+          "limit": { "type": "integer" },
+          "totalPages": { "type": "integer" }
+        }
+      },
+      "AdminSubsystemHealth": {
+        "type": "object",
+        "required": ["name", "status"],
+        "properties": {
+          "name": { "type": "string" },
+          "status": { "type": "string", "enum": ["healthy", "degraded", "unavailable", "ok"] },
+          "latencyMs": { "type": "integer" },
+          "detail": { "type": "string" }
+        }
+      },
+      "AdminAnalyticsOverview": {
+        "type": "object",
+        "required": ["dailyViews", "topStories", "health"],
+        "properties": {
+          "totalViewsWindow": { "type": "integer" },
+          "dailyViews": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["date", "viewCount"],
+              "properties": {
+                "date": { "type": "string", "format": "date" },
+                "viewCount": { "type": "integer" },
+                "uniqueReaderCount": { "type": "integer" }
+              }
+            }
+          },
+          "topStories": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["slug", "title", "viewCount"],
+              "properties": {
+                "slug": { "type": "string" },
+                "title": { "type": "string" },
+                "viewCount": { "type": "integer" }
+              }
+            }
+          },
+          "health": {
+            "type": "object",
+            "required": ["postgres", "redis", "scheduler", "storage"],
+            "properties": {
+              "postgres": { "$ref": "#/components/schemas/AdminSubsystemHealth" },
+              "redis": { "$ref": "#/components/schemas/AdminSubsystemHealth" },
+              "scheduler": { "$ref": "#/components/schemas/AdminSubsystemHealth" },
+              "storage": { "$ref": "#/components/schemas/AdminSubsystemHealth" }
+            }
+          }
+        }
+      },
+      "AdminSeoOverview": {
+        "type": "object",
+        "required": ["sitemapTotalUrls", "robotsDisallow"],
+        "properties": {
+          "siteUrl": { "type": "string" },
+          "sitemapUrl": { "type": "string" },
+          "sitemapTotalUrls": { "type": "integer" },
+          "publicStories": { "type": "integer" },
+          "publicChapters": { "type": "integer" },
+          "genres": { "type": "integer" },
+          "tags": { "type": "integer" },
+          "robotsDisallow": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
     "responses": {
       "Json": { "description": "JSON response", "content": { "application/json": { "schema": { "type": "object" } } } },
-      "Error": { "description": "Structured error (including 403 ORIGIN_FORBIDDEN, CSRF_REQUIRED, CSRF_INVALID, FORBIDDEN)", "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "type": "object", "required": ["code", "message", "requestId"] } } } } } }
+      "Error": { "description": "Structured error (including 401 AUTH_REQUIRED, 403 ORIGIN_FORBIDDEN, CSRF_REQUIRED, CSRF_INVALID, FORBIDDEN, 404 NOT_FOUND)", "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "type": "object", "required": ["code", "message", "requestId"] } } } } } }
     }
   }
 }
