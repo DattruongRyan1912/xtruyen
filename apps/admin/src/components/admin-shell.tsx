@@ -7,30 +7,41 @@ import { logout, publicWebBase, purgeAdminCache } from "@/lib/api";
 import { formatRoleLabel, STUDIO_COPY } from "@/lib/copy.vi";
 import {
   canManageAudio,
+  canManageFeedback,
+  canManageOperations,
   canManageStories,
   canManageTaxonomies,
+  canManageUsers,
   canModerateComments,
   canPurgeCache,
+  canViewAnalytics,
+  canViewAuditLogs,
 } from "@/lib/permissions";
 import { useAdminUser } from "@/components/auth-guard";
 import { AdminDialog } from "@/components/dialog";
 import { useToast } from "@/components/toast-region";
 import {
+  IconBarChart,
   IconBook,
   IconComments,
   IconDashboard,
   IconExternal,
+  IconFileText,
   IconHeadphones,
+  IconInbox,
   IconLogOut,
   IconMenu,
   IconPlus,
+  IconSliders,
   IconTag,
+  IconUsers,
   IconX,
   IconZap,
 } from "@/components/admin-icons";
 
 function getBreadcrumb(pathname: string): string {
   if (pathname === "/admin") return "Tổng quan";
+  if (pathname === "/admin/analytics") return "Thống kê & Sức khoẻ";
   if (pathname === "/admin/taxonomy") return "Phân loại (Taxonomy)";
   if (pathname === "/admin/audio") return "Kho Audio & TTS";
   if (pathname === "/admin/stories") return "Kho truyện";
@@ -40,6 +51,10 @@ function getBreadcrumb(pathname: string): string {
   if (pathname.includes("/chapters")) return "Danh sách chương";
   if (pathname.includes("/edit")) return "Chỉnh sửa truyện";
   if (pathname === "/admin/comments") return "Kiểm duyệt bình luận";
+  if (pathname === "/admin/feedback") return "Phản hồi & Báo lỗi";
+  if (pathname === "/admin/users") return "Người dùng & Phân quyền";
+  if (pathname === "/admin/logs") return "Nhật ký kiểm toán";
+  if (pathname === "/admin/operations") return "Vận hành & SEO";
   return "Quản trị";
 }
 
@@ -58,6 +73,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const allowTaxonomies = canManageTaxonomies(user.role);
   const allowAudio = canManageAudio(user.role);
   const allowComments = canModerateComments(user.role);
+  const allowFeedback = canManageFeedback(user.role);
+  const allowUsers = canManageUsers(user.role);
+  const allowAnalytics = canViewAnalytics(user.role);
+  const allowLogs = canViewAuditLogs(user.role);
+  const allowOperations = canManageOperations(user.role);
   const allowPurge = canPurgeCache(user.role);
 
   const handleConfirmPurge = async () => {
@@ -139,6 +159,16 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <IconDashboard size={17} />
             <span>Tổng quan</span>
           </Link>
+          {allowAnalytics && (
+            <Link
+              href="/admin/analytics"
+              className={`studio-nav-item ${pathname === "/admin/analytics" ? "active" : ""}`}
+              onClick={() => setMobileOpen(false)}
+            >
+              <IconBarChart size={17} />
+              <span>Thống kê &amp; Sức khoẻ</span>
+            </Link>
+          )}
 
           {(allowStories || allowTaxonomies || allowAudio) && (
             <>
@@ -185,27 +215,69 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   onClick={() => setMobileOpen(false)}
                 >
                   <IconHeadphones size={17} />
-                  <span>Kho Audio & TTS</span>
+                  <span>Kho Audio &amp; TTS</span>
                 </Link>
               )}
             </>
           )}
 
-          {allowComments && (
+          {(allowComments || allowFeedback || allowUsers) && (
             <>
               <div className="studio-nav-section">Cộng đồng</div>
-              <Link
-                href="/admin/comments"
-                className={`studio-nav-item ${pathname === "/admin/comments" ? "active" : ""}`}
-                onClick={() => setMobileOpen(false)}
-              >
-                <IconComments size={17} />
-                <span>Kiểm duyệt bình luận</span>
-              </Link>
+              {allowComments && (
+                <Link
+                  href="/admin/comments"
+                  className={`studio-nav-item ${pathname === "/admin/comments" ? "active" : ""}`}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <IconComments size={17} />
+                  <span>Kiểm duyệt bình luận</span>
+                </Link>
+              )}
+              {allowFeedback && (
+                <Link
+                  href="/admin/feedback"
+                  className={`studio-nav-item ${pathname === "/admin/feedback" ? "active" : ""}`}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <IconInbox size={17} />
+                  <span>Phản hồi &amp; Báo lỗi</span>
+                </Link>
+              )}
+              {allowUsers && (
+                <Link
+                  href="/admin/users"
+                  className={`studio-nav-item ${pathname === "/admin/users" ? "active" : ""}`}
+                  onClick={() => setMobileOpen(false)}
+                >
+                  <IconUsers size={17} />
+                  <span>Người dùng &amp; Phân quyền</span>
+                </Link>
+              )}
             </>
           )}
 
           <div className="studio-nav-section">Hệ thống</div>
+          {allowOperations && (
+            <Link
+              href="/admin/operations"
+              className={`studio-nav-item ${pathname === "/admin/operations" ? "active" : ""}`}
+              onClick={() => setMobileOpen(false)}
+            >
+              <IconSliders size={17} />
+              <span>Vận hành &amp; SEO</span>
+            </Link>
+          )}
+          {allowLogs && (
+            <Link
+              href="/admin/logs"
+              className={`studio-nav-item ${pathname === "/admin/logs" ? "active" : ""}`}
+              onClick={() => setMobileOpen(false)}
+            >
+              <IconFileText size={17} />
+              <span>Nhật ký kiểm toán</span>
+            </Link>
+          )}
           {allowPurge && (
             <button
               type="button"
