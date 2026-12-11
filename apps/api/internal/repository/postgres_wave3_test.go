@@ -104,6 +104,7 @@ func TestWave3_Postgres_Migration0006_Sessions_Views_Audit_Feedback(t *testing.T
 	_, err = pg.CreateAdminStory(ctx, domain.AdminStoryInput{
 		Slug:       storySlug,
 		Title:      "Wave3 PG Views Story",
+		AuthorName: "Wave3 Test Author",
 		Status:     "ongoing",
 		Visibility: "public",
 	}, &adminUser.ID)
