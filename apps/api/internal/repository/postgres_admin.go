@@ -99,6 +99,8 @@ func (p *Postgres) ListAdminStories(ctx context.Context, filter domain.AdminStor
 	defer rows.Close()
 
 	items := make([]domain.AdminStorySummary, 0)
+	storyIDs := make([]int64, 0)
+	indexByID := make(map[int64]int)
 	for rows.Next() {
 		var item domain.AdminStorySummary
 		var id int64
@@ -113,10 +115,56 @@ func (p *Postgres) ListAdminStories(ctx context.Context, filter domain.AdminStor
 			return domain.AdminStoryList{}, fmt.Errorf("scan admin story: %w", err)
 		}
 		item.ID = strconv.FormatInt(id, 10)
+		item.Genres = []domain.Genre{}
+		item.Tags = []domain.Taxonomy{}
 		if deletedAt.Valid {
 			item.DeletedAt = &deletedAt.Time
 		}
+		indexByID[id] = len(items)
+		storyIDs = append(storyIDs, id)
 		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return domain.AdminStoryList{}, fmt.Errorf("iterate admin stories: %w", err)
+	}
+
+	if len(storyIDs) > 0 {
+		if gRows, gErr := p.pool.Query(ctx, `
+			SELECT sg.story_id, g.id, g.slug, g.name
+			FROM story_genres sg
+			JOIN genres g ON g.id = sg.genre_id
+			WHERE sg.story_id = ANY($1) AND g.deleted_at IS NULL
+			ORDER BY g.name ASC`, storyIDs); gErr == nil {
+			defer gRows.Close()
+			for gRows.Next() {
+				var sid, gid int64
+				var g domain.Genre
+				if scanErr := gRows.Scan(&sid, &gid, &g.Slug, &g.Name); scanErr == nil {
+					g.ID = strconv.FormatInt(gid, 10)
+					if idx, ok := indexByID[sid]; ok {
+						items[idx].Genres = append(items[idx].Genres, g)
+					}
+				}
+			}
+		}
+		if tRows, tErr := p.pool.Query(ctx, `
+			SELECT st.story_id, t.id, t.slug, t.name
+			FROM story_tags st
+			JOIN tags t ON t.id = st.tag_id
+			WHERE st.story_id = ANY($1) AND t.deleted_at IS NULL
+			ORDER BY t.name ASC`, storyIDs); tErr == nil {
+			defer tRows.Close()
+			for tRows.Next() {
+				var sid, tid int64
+				var tag domain.Taxonomy
+				if scanErr := tRows.Scan(&sid, &tid, &tag.Slug, &tag.Name); scanErr == nil {
+					tag.ID = strconv.FormatInt(tid, 10)
+					if idx, ok := indexByID[sid]; ok {
+						items[idx].Tags = append(items[idx].Tags, tag)
+					}
+				}
+			}
+		}
 	}
 
 	totalPages := int(math.Ceil(float64(total) / float64(limit)))
@@ -162,6 +210,8 @@ func (p *Postgres) GetAdminStory(ctx context.Context, slug string) (domain.Admin
 		return domain.AdminStoryDetail{}, false, fmt.Errorf("get admin story: %w", err)
 	}
 	item.ID = strconv.FormatInt(id, 10)
+	item.Genres = []domain.Genre{}
+	item.Tags = []domain.Taxonomy{}
 	if deletedAt.Valid {
 		item.DeletedAt = &deletedAt.Time
 	}
@@ -171,7 +221,8 @@ func (p *Postgres) GetAdminStory(ctx context.Context, slug string) (domain.Admin
 		SELECT g.id, g.slug, g.name
 		FROM genres g
 		JOIN story_genres sg ON sg.genre_id = g.id
-		WHERE sg.story_id = $1`, id)
+		WHERE sg.story_id = $1 AND g.deleted_at IS NULL
+		ORDER BY g.name ASC`, id)
 	if err == nil {
 		defer genreRows.Close()
 		for genreRows.Next() {
@@ -180,6 +231,25 @@ func (p *Postgres) GetAdminStory(ctx context.Context, slug string) (domain.Admin
 			if err := genreRows.Scan(&gid, &g.Slug, &g.Name); err == nil {
 				g.ID = strconv.FormatInt(gid, 10)
 				item.Genres = append(item.Genres, g)
+			}
+		}
+	}
+
+	// Fetch tags
+	tagRows, err := p.pool.Query(ctx, `
+		SELECT t.id, t.slug, t.name
+		FROM tags t
+		JOIN story_tags st ON st.tag_id = t.id
+		WHERE st.story_id = $1 AND t.deleted_at IS NULL
+		ORDER BY t.name ASC`, id)
+	if err == nil {
+		defer tagRows.Close()
+		for tagRows.Next() {
+			var tag domain.Taxonomy
+			var tid int64
+			if err := tagRows.Scan(&tid, &tag.Slug, &tag.Name); err == nil {
+				tag.ID = strconv.FormatInt(tid, 10)
+				item.Tags = append(item.Tags, tag)
 			}
 		}
 	}
@@ -211,7 +281,7 @@ func (p *Postgres) CreateAdminStory(ctx context.Context, input domain.AdminStory
 		err := tx.QueryRow(ctx, `
 			INSERT INTO authors (slug, name, created_at, updated_at)
 			VALUES ($1, $2, now(), now())
-			ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, updated_at = now()
+			ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = now()
 			RETURNING id`, authorSlug, input.AuthorName).Scan(&aid)
 		if err != nil {
 			return domain.AdminStoryDetail{}, fmt.Errorf("upsert author: %w", err)
@@ -238,13 +308,33 @@ func (p *Postgres) CreateAdminStory(ctx context.Context, input domain.AdminStory
 		err := tx.QueryRow(ctx, `
 			INSERT INTO genres (slug, name, created_at, updated_at)
 			VALUES ($1, $2, now(), now())
-			ON CONFLICT (slug) DO UPDATE SET slug = EXCLUDED.slug
+			ON CONFLICT (slug) DO UPDATE SET deleted_at = NULL, updated_at = now()
 			RETURNING id`, gSlug, gSlug).Scan(&gid)
 		if err != nil {
 			return domain.AdminStoryDetail{}, fmt.Errorf("upsert genre %s: %w", gSlug, err)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO story_genres (story_id, genre_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, storyID, gid); err != nil {
 			return domain.AdminStoryDetail{}, fmt.Errorf("link story genre %s: %w", gSlug, err)
+		}
+	}
+
+	// Link tags
+	for _, tSlug := range input.Tags {
+		tSlug = strings.TrimSpace(tSlug)
+		if tSlug == "" {
+			continue
+		}
+		var tid int64
+		err := tx.QueryRow(ctx, `
+			INSERT INTO tags (slug, name, created_at, updated_at)
+			VALUES ($1, $2, now(), now())
+			ON CONFLICT (slug) DO UPDATE SET deleted_at = NULL, updated_at = now()
+			RETURNING id`, tSlug, tSlug).Scan(&tid)
+		if err != nil {
+			return domain.AdminStoryDetail{}, fmt.Errorf("upsert tag %s: %w", tSlug, err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO story_tags (story_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, storyID, tid); err != nil {
+			return domain.AdminStoryDetail{}, fmt.Errorf("link story tag %s: %w", tSlug, err)
 		}
 	}
 
@@ -284,7 +374,7 @@ func (p *Postgres) UpdateAdminStory(ctx context.Context, slug string, input doma
 		err := tx.QueryRow(ctx, `
 			INSERT INTO authors (slug, name, created_at, updated_at)
 			VALUES ($1, $2, now(), now())
-			ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, updated_at = now()
+			ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = now()
 			RETURNING id`, authorSlug, input.AuthorName).Scan(&aid)
 		if err != nil {
 			return domain.AdminStoryDetail{}, fmt.Errorf("upsert author: %w", err)
@@ -300,7 +390,7 @@ func (p *Postgres) UpdateAdminStory(ctx context.Context, slug string, input doma
 	_, err = tx.Exec(ctx, `
 		UPDATE stories
 		SET slug = $1, title = $2, alternative_title = $3, description = $4, cover_url = $5, cover_alt = $6,
-		    author_id = COALESCE($7, author_id), status = $8, visibility = $9, featured = $10, hot = $11,
+		    author_id = COALESCE($7, author_id), status = COALESCE(NULLIF($8, ''), status), visibility = COALESCE(NULLIF($9, ''), visibility), featured = $10, hot = $11,
 		    recommended = $12, updated_at = now()
 		WHERE id = $13`,
 		newSlug, input.Title, input.AlternativeTitle, input.Description, input.CoverURL, input.CoverAlt,
@@ -310,7 +400,7 @@ func (p *Postgres) UpdateAdminStory(ctx context.Context, slug string, input doma
 	}
 
 	// Update genres if provided
-	if len(input.Genres) > 0 {
+	if input.Genres != nil {
 		if _, err := tx.Exec(ctx, `DELETE FROM story_genres WHERE story_id = $1`, storyID); err != nil {
 			return domain.AdminStoryDetail{}, fmt.Errorf("clear old genres: %w", err)
 		}
@@ -323,13 +413,38 @@ func (p *Postgres) UpdateAdminStory(ctx context.Context, slug string, input doma
 			err := tx.QueryRow(ctx, `
 				INSERT INTO genres (slug, name, created_at, updated_at)
 				VALUES ($1, $2, now(), now())
-				ON CONFLICT (slug) DO UPDATE SET slug = EXCLUDED.slug
+				ON CONFLICT (slug) DO UPDATE SET deleted_at = NULL, updated_at = now()
 				RETURNING id`, gSlug, gSlug).Scan(&gid)
 			if err != nil {
 				return domain.AdminStoryDetail{}, fmt.Errorf("upsert genre %s: %w", gSlug, err)
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO story_genres (story_id, genre_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, storyID, gid); err != nil {
 				return domain.AdminStoryDetail{}, fmt.Errorf("link story genre %s: %w", gSlug, err)
+			}
+		}
+	}
+
+	// Update tags if provided
+	if input.Tags != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM story_tags WHERE story_id = $1`, storyID); err != nil {
+			return domain.AdminStoryDetail{}, fmt.Errorf("clear old tags: %w", err)
+		}
+		for _, tSlug := range input.Tags {
+			tSlug = strings.TrimSpace(tSlug)
+			if tSlug == "" {
+				continue
+			}
+			var tid int64
+			err := tx.QueryRow(ctx, `
+				INSERT INTO tags (slug, name, created_at, updated_at)
+				VALUES ($1, $2, now(), now())
+				ON CONFLICT (slug) DO UPDATE SET deleted_at = NULL, updated_at = now()
+				RETURNING id`, tSlug, tSlug).Scan(&tid)
+			if err != nil {
+				return domain.AdminStoryDetail{}, fmt.Errorf("upsert tag %s: %w", tSlug, err)
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO story_tags (story_id, tag_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, storyID, tid); err != nil {
+				return domain.AdminStoryDetail{}, fmt.Errorf("link story tag %s: %w", tSlug, err)
 			}
 		}
 	}
@@ -429,7 +544,9 @@ func (p *Postgres) ListAdminChapters(ctx context.Context, storySlug string, filt
 		args = append(args, "%"+filter.Query+"%")
 		argIdx++
 	}
-	if filter.Visibility != "" {
+	if filter.Visibility == "scheduled" {
+		whereClauses = append(whereClauses, "visibility = 'draft' AND scheduled_publish_at IS NOT NULL")
+	} else if filter.Visibility != "" {
 		whereClauses = append(whereClauses, fmt.Sprintf("visibility = $%d", argIdx))
 		args = append(args, filter.Visibility)
 		argIdx++
@@ -552,9 +669,13 @@ func (p *Postgres) CreateAdminChapter(ctx context.Context, storySlug string, inp
 	}
 
 	pubTime := input.PublishedAt
-	if input.Visibility == "public" && pubTime == nil {
-		now := time.Now().UTC()
-		pubTime = &now
+	schedTime := input.ScheduledPublishAt
+	if input.Visibility == "public" {
+		schedTime = nil
+		if pubTime == nil {
+			now := time.Now().UTC()
+			pubTime = &now
+		}
 	}
 
 	tx, err := p.pool.Begin(ctx)
@@ -569,7 +690,7 @@ func (p *Postgres) CreateAdminChapter(ctx context.Context, storySlug string, inp
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now())
 		RETURNING id`,
 		storyID, input.Number, input.Slug, input.Title, input.Content, input.WordCount,
-		input.Visibility, input.ContentFormat, input.ScheduledPublishAt, pubTime, auditActor).Scan(&chapterID)
+		input.Visibility, input.ContentFormat, schedTime, pubTime, auditActor).Scan(&chapterID)
 	if err != nil {
 		return domain.AdminChapterSummary{}, fmt.Errorf("create chapter: %w", err)
 	}
@@ -629,20 +750,39 @@ func (p *Postgres) UpdateAdminChapter(ctx context.Context, storySlug, chapterSlu
 	}
 	defer tx.Rollback(ctx)
 
-	_, err = tx.Exec(ctx, `
+	var out domain.AdminChapterSummary
+	var outID int64
+	var outSched, outPub sql.NullTime
+	err = tx.QueryRow(ctx, `
 		UPDATE chapters
-		SET number = $1, slug = $2, title = $3,
+		SET number = CASE WHEN $1 > 0 THEN $1 ELSE number END,
+		    slug = $2,
+		    title = $3,
 		    content_body = CASE WHEN $4 <> '' THEN $4 ELSE content_body END,
 		    word_count = CASE WHEN $5 > 0 THEN $5 ELSE word_count END,
-		    visibility = $6, content_format = $7, scheduled_publish_at = $8,
-		    published_at = COALESCE($9, published_at), updated_by = $10,
-		    version = version + 1, updated_at = now()
-		WHERE id = $11`,
+		    visibility = CASE WHEN $6 <> '' THEN $6 ELSE visibility END,
+		    content_format = $7,
+		    scheduled_publish_at = CASE WHEN $6 = 'public' THEN NULL ELSE $8 END,
+		    published_at = CASE WHEN $6 = 'public' THEN COALESCE($9, published_at, now()) WHEN $6 <> '' THEN $9 ELSE published_at END,
+		    updated_by = $10,
+		    version = version + 1,
+		    updated_at = now()
+		WHERE id = $11
+		RETURNING id, number::float8, slug, title, word_count, visibility, COALESCE(content_format, 'markdown'), scheduled_publish_at, published_at, created_at, updated_at`,
 		input.Number, newSlug, input.Title, input.Content, input.WordCount,
 		input.Visibility, input.ContentFormat, input.ScheduledPublishAt, input.PublishedAt,
-		auditActor, chapterID)
+		auditActor, chapterID).Scan(
+		&outID, &out.Number, &out.Slug, &out.Title, &out.WordCount, &out.Visibility, &out.ContentFormat, &outSched, &outPub, &out.CreatedAt, &out.UpdatedAt,
+	)
 	if err != nil {
 		return domain.AdminChapterSummary{}, fmt.Errorf("update chapter: %w", err)
+	}
+	out.ID = strconv.FormatInt(outID, 10)
+	if outSched.Valid {
+		out.ScheduledPublishAt = &outSched.Time
+	}
+	if outPub.Valid {
+		out.PublishedAt = &outPub.Time
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE stories SET updated_at = now() WHERE id = $1`, storyID); err != nil {
@@ -656,18 +796,7 @@ func (p *Postgres) UpdateAdminChapter(ctx context.Context, storySlug, chapterSlu
 		return domain.AdminChapterSummary{}, err
 	}
 
-	return domain.AdminChapterSummary{
-		ID:                 strconv.FormatInt(chapterID, 10),
-		Number:             input.Number,
-		Slug:               newSlug,
-		Title:              input.Title,
-		WordCount:          input.WordCount,
-		Visibility:         input.Visibility,
-		ContentFormat:      input.ContentFormat,
-		ScheduledPublishAt: input.ScheduledPublishAt,
-		PublishedAt:        input.PublishedAt,
-		UpdatedAt:          time.Now().UTC(),
-	}, nil
+	return out, nil
 }
 
 func (p *Postgres) DeleteAdminChapter(ctx context.Context, storySlug, chapterSlug string, actorID *int64, reason string) error {
@@ -735,7 +864,7 @@ func (p *Postgres) BulkAdminChapters(ctx context.Context, storySlug string, inpu
 	case "publish":
 		cmd, err := tx.Exec(ctx, `
 			UPDATE chapters
-			SET visibility = 'public', published_at = COALESCE(published_at, now()), updated_at = now(), updated_by = $1
+			SET visibility = 'public', published_at = COALESCE(published_at, now()), scheduled_publish_at = NULL, updated_at = now(), updated_by = $1
 			WHERE story_id = $2 AND slug = ANY($3) AND deleted_at IS NULL`, auditActor, storyID, input.ChapterSlugs)
 		if err != nil {
 			return 0, err
@@ -945,6 +1074,16 @@ func (p *Postgres) GetDashboardStats(ctx context.Context) (domain.AdminDashboard
 	_ = p.pool.QueryRow(ctx, `SELECT COUNT(*) FROM comments WHERE status = 'pending'`).Scan(&stats.PendingComments)
 	_ = p.pool.QueryRow(ctx, `SELECT COALESCE(SUM(view_count), 0) FROM stories WHERE deleted_at IS NULL`).Scan(&stats.TotalViews)
 	_ = p.pool.QueryRow(ctx, `SELECT COUNT(*) FROM feedback WHERE status IN ('open', 'new')`).Scan(&stats.NewFeedbackCount)
+	_ = p.pool.QueryRow(ctx, `SELECT COUNT(*) FROM chapters WHERE visibility = 'draft' AND deleted_at IS NULL AND scheduled_publish_at IS NOT NULL`).Scan(&stats.ScheduledChapters)
+	_ = p.pool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM audio_tracks at
+		JOIN stories s ON s.id = at.story_id
+		LEFT JOIN chapters c ON c.id = at.chapter_id
+		WHERE s.deleted_at IS NULL AND (c.id IS NULL OR c.deleted_at IS NULL)`).Scan(&stats.TotalAudioTracks)
+	_ = p.pool.QueryRow(ctx, `SELECT COUNT(*) FROM genres WHERE deleted_at IS NULL`).Scan(&stats.TotalGenres)
+	_ = p.pool.QueryRow(ctx, `SELECT COUNT(*) FROM authors WHERE deleted_at IS NULL`).Scan(&stats.TotalAuthors)
+	_ = p.pool.QueryRow(ctx, `SELECT COUNT(*) FROM tags WHERE deleted_at IS NULL`).Scan(&stats.TotalTags)
 	return stats, nil
 }
 

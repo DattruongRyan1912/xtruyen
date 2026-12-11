@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -22,24 +23,35 @@ import (
 )
 
 type Handler struct {
-	service          *service.Service
-	accounts         *service.AccountService
-	admin            repository.AdminStore
-	limiter          security.Limiter
-	cacheInvalidator repository.CacheInvalidator
-	readyCheck       func(context.Context) error
-	onCacheError     func(error)
-	originPolicy     *OriginPolicy
-	cookieDomain     string
-	appEnv           string
-	metrics          *observability.Metrics
+	service             *service.Service
+	accounts            *service.AccountService
+	admin               repository.AdminStore
+	limiter             security.Limiter
+	cacheInvalidator    repository.CacheInvalidator
+	readyCheck          func(context.Context) error
+	onCacheError        func(error)
+	originPolicy        *OriginPolicy
+	cookieDomain        string
+	appEnv              string
+	metrics             *observability.Metrics
+	coverStore          *media.CoverStore
+	audioStorage        *media.AudioStorage
+	audioLibrary        *media.Library
+	ttsFallbackWAV      bool
+	workerInternalToken string
 }
 
 type HandlerOptions struct {
-	CacheInvalidator repository.CacheInvalidator
-	ReadyCheck       func(context.Context) error
-	OnCacheError     func(error)
-	CookieDomain     string
+	CacheInvalidator    repository.CacheInvalidator
+	ReadyCheck          func(context.Context) error
+	OnCacheError        func(error)
+	CookieDomain        string
+	CoversDir           string
+	AudioDir            string
+	AudioLibrary        *media.Library
+	TTSSynth            media.Synthesizer
+	TTSFallbackWAV      bool
+	WorkerInternalToken string
 }
 
 func NewHandler(catalog *service.Service, corsOrigin string) *Handler {
@@ -59,18 +71,31 @@ func NewFullHandlerWithOptions(catalog *service.Service, accounts *service.Accou
 	if err != nil {
 		cookieDomain = ""
 	}
+	audioLibrary := options.AudioLibrary
+	audioDir := options.AudioDir
+	if audioLibrary == nil {
+		audioLibrary = media.NewLibrary(audioDir, options.TTSSynth)
+	}
+	if audioDir == "" {
+		audioDir = audioLibrary.Dir
+	}
 	return &Handler{
-		service:          catalog,
-		accounts:         accounts,
-		admin:            admin,
-		limiter:          limiter,
-		cacheInvalidator: options.CacheInvalidator,
-		readyCheck:       options.ReadyCheck,
-		onCacheError:     options.OnCacheError,
-		originPolicy:     originPolicy,
-		cookieDomain:     cookieDomain,
-		appEnv:           appEnv,
-		metrics:          observability.NewMetrics(),
+		service:             catalog,
+		accounts:            accounts,
+		admin:               admin,
+		limiter:             limiter,
+		cacheInvalidator:    options.CacheInvalidator,
+		readyCheck:          options.ReadyCheck,
+		onCacheError:        options.OnCacheError,
+		originPolicy:        originPolicy,
+		cookieDomain:        cookieDomain,
+		appEnv:              appEnv,
+		metrics:             observability.NewMetrics(),
+		coverStore:          media.NewCoverStore(options.CoversDir),
+		audioStorage:        media.NewAudioStorage(audioDir),
+		audioLibrary:        audioLibrary,
+		ttsFallbackWAV:      options.TTSFallbackWAV,
+		workerInternalToken: options.WorkerInternalToken,
 	}
 }
 
@@ -206,6 +231,14 @@ func (h *Handler) handleV1(writer http.ResponseWriter, request *http.Request, re
 	}
 	if len(parts) > 0 && parts[0] == "admin" {
 		h.handleAdmin(writer, request, requestID, parts[1:])
+		return
+	}
+	if len(parts) == 3 && parts[0] == "internal" && parts[1] == "scheduler" && parts[2] == "publish-due" {
+		h.handleInternalPublishDue(writer, request, requestID)
+		return
+	}
+	if len(parts) >= 2 && parts[0] == "media" && parts[1] == "covers" {
+		h.handlePublicCover(writer, request, requestID, parts[2:])
 		return
 	}
 	if len(parts) == 4 && parts[0] == "audio" && parts[3] == "stream" {
@@ -774,7 +807,8 @@ func (h *Handler) handleFeedback(writer http.ResponseWriter, request *http.Reque
 }
 
 func (h *Handler) handleAudioStream(writer http.ResponseWriter, request *http.Request, requestID, storySlug, chapterSlug string) {
-	if !requireMethod(writer, requestID, request, http.MethodGet) {
+	if request.Method != http.MethodGet && request.Method != http.MethodHead {
+		methodNotAllowed(writer, requestID)
 		return
 	}
 	story, err := h.service.Story(request.Context(), storySlug)
@@ -782,13 +816,35 @@ func (h *Handler) handleAudioStream(writer http.ResponseWriter, request *http.Re
 		handleServiceError(writer, requestID, err)
 		return
 	}
-	for _, track := range story.AudioTracks {
-		if track.ChapterSlug == chapterSlug || (track.ChapterSlug == "" && track.Sequence == chapterNumber(story, chapterSlug)) {
-			media.ServeWAV(writer, request, storySlug+":"+chapterSlug, track.DurationSeconds)
-			return
+	chapNum := chapterNumber(story, chapterSlug)
+	if chapNum == 0 {
+		writeError(writer, requestID, http.StatusNotFound, "AUDIO_NOT_FOUND", "Audio track not found", nil)
+		return
+	}
+	var matched *domain.AudioTrack
+	for i := range story.AudioTracks {
+		tr := story.AudioTracks[i]
+		if tr.ChapterSlug == chapterSlug || (tr.ChapterSlug == "" && tr.Sequence == chapNum) {
+			matched = &tr
+			break
 		}
 	}
-	writeError(writer, requestID, http.StatusNotFound, "AUDIO_NOT_FOUND", "Audio track not found", nil)
+	if matched == nil {
+		writeError(writer, requestID, http.StatusNotFound, "AUDIO_NOT_FOUND", "Audio track not found", nil)
+		return
+	}
+	if h.admin != nil && h.audioStorage != nil {
+		if adminTrack, found, err := h.admin.GetAdminAudioTrack(request.Context(), storySlug, chapterSlug); err == nil && found && adminTrack.Status == "ready" && adminTrack.StorageKey != "" {
+			if absPath, resolveErr := h.audioStorage.ResolveKey(adminTrack.StorageKey); resolveErr == nil {
+				if info, statErr := os.Stat(absPath); statErr == nil && !info.IsDir() {
+					if serveErr := media.ServeAudioFile(writer, request, absPath, adminTrack.MimeType, chapterSlug); serveErr == nil {
+						return
+					}
+				}
+			}
+		}
+	}
+	media.ServeWAV(writer, request, storySlug+":"+chapterSlug, matched.DurationSeconds)
 }
 
 func chapterNumber(story domain.StoryDetail, slug string) int {

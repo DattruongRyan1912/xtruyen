@@ -12,22 +12,33 @@ import (
 	"time"
 
 	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/httpapi"
+	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/media"
 	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/repository"
 	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/security"
 	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/service"
 )
 
 type runtimeConfig struct {
-	Addr         string
-	AppEnv       string
-	CORSOrigin   string
-	CookieDomain string
+	Addr                string
+	AppEnv              string
+	CORSOrigin          string
+	CookieDomain        string
+	CoversDir           string
+	AudioDir            string
+	WorkerInternalToken string
+	TTSFallbackWAV      bool
 }
 
 func loadRuntimeConfig(lookup func(string) (string, bool)) (runtimeConfig, error) {
 	getOr := func(key, fallback string) string {
 		if val, ok := lookup(key); ok && val != "" {
 			return val
+		}
+		return fallback
+	}
+	boolOr := func(key string, fallback bool) bool {
+		if val, ok := lookup(key); ok && val != "" {
+			return val == "1" || val == "true" || val == "TRUE" || val == "yes"
 		}
 		return fallback
 	}
@@ -48,11 +59,16 @@ func loadRuntimeConfig(lookup func(string) (string, bool)) (runtimeConfig, error
 	if err != nil {
 		return runtimeConfig{}, fmt.Errorf("invalid COOKIE_DOMAIN: %w", err)
 	}
+	workerInternalToken, _ := lookup("WORKER_INTERNAL_TOKEN")
 	return runtimeConfig{
-		Addr:         getOr("HTTP_ADDR", ":8080"),
-		AppEnv:       appEnv,
-		CORSOrigin:   corsOrigin,
-		CookieDomain: cookieDomain,
+		Addr:                getOr("HTTP_ADDR", ":8080"),
+		AppEnv:              appEnv,
+		CORSOrigin:          corsOrigin,
+		CookieDomain:        cookieDomain,
+		CoversDir:           getOr("COVERS_DIR", "data/covers"),
+		AudioDir:            getOr("AUDIO_DIR", "data/audio"),
+		WorkerInternalToken: workerInternalToken,
+		TTSFallbackWAV:      boolOr("TTS_FALLBACK_WAV", false),
 	}, nil
 }
 
@@ -138,19 +154,25 @@ func main() {
 	if checker, ok := repo.(interface{ Ping(context.Context) error }); ok {
 		readyCheck = checker.Ping
 	}
+	audioLibrary := media.NewLibrary(cfg.AudioDir, media.CLI{})
 	server := &http.Server{
 		Addr: addr,
 		Handler: httpapi.NewFullHandlerWithOptions(catalog, accounts, adminStore, limiter, corsOrigin, cfg.AppEnv, httpapi.HandlerOptions{
-			CacheInvalidator: cacheInvalidator,
-			ReadyCheck:       readyCheck,
-			CookieDomain:     cfg.CookieDomain,
+			CacheInvalidator:    cacheInvalidator,
+			ReadyCheck:          readyCheck,
+			CookieDomain:        cfg.CookieDomain,
+			CoversDir:           cfg.CoversDir,
+			AudioDir:            cfg.AudioDir,
+			AudioLibrary:        audioLibrary,
+			TTSFallbackWAV:      cfg.TTSFallbackWAV,
+			WorkerInternalToken: cfg.WorkerInternalToken,
 			OnCacheError: func(err error) {
 				logger.Warn("catalog cache invalidation failed; TTL fallback remains active", "error", err)
 			},
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
+		ReadTimeout:       120 * time.Second,
+		WriteTimeout:      180 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 

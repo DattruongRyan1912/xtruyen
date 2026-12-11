@@ -73,4 +73,24 @@ type AdminStore interface {
 	ListGenres(context.Context) ([]domain.Genre, error)
 	ListAuthors(context.Context) ([]domain.Author, error)
 	GetDashboardStats(context.Context) (domain.AdminDashboardStats, error)
+
+	// Wave 2 Taxonomy CRUD
+	ListTags(context.Context) ([]domain.Taxonomy, error)
+	ListAdminTaxonomies(context.Context, string, domain.AdminTaxonomyFilter) (domain.AdminTaxonomyList, error)
+	CreateAdminTaxonomy(context.Context, string, domain.AdminTaxonomyInput, *int64) (domain.AdminTaxonomyItem, error)
+	UpdateAdminTaxonomy(context.Context, string, string, domain.AdminTaxonomyInput, *int64) (domain.AdminTaxonomyItem, error)
+	DeleteAdminTaxonomy(context.Context, string, string, *int64) error
+
+	// Wave 2 Media Assets
+	CreateMediaAsset(context.Context, domain.AdminMediaAssetInput, *int64) (string, error)
+
+	// Wave 2 Scheduled Publishing
+	PublishChapterNow(context.Context, string, string, *int64) (domain.AdminChapterSummary, error)
+	PublishDueChapters(context.Context, time.Time, *int64) (domain.PublishDueResult, error)
+
+	// Wave 2 Audio / TTS Studio
+	ListAdminAudio(context.Context, domain.AdminAudioFilter) (domain.AdminAudioList, error)
+	GetAdminAudioTrack(context.Context, string, string) (domain.AdminAudioTrack, bool, error)
+	UpsertChapterAudio(context.Context, string, string, domain.AdminChapterAudioUpsertInput) (domain.AdminAudioTrack, error)
+	DeleteChapterAudio(context.Context, string, string, *int64) error
 }

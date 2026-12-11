@@ -29,7 +29,7 @@ func TestLoadRuntimeConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("defaults cookie domain to empty host-only", func(t *testing.T) {
+	t.Run("defaults cookie domain to empty host-only and wave2 defaults", func(t *testing.T) {
 		cfg, err := loadRuntimeConfig(mapLookup(map[string]string{}))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -39,6 +39,30 @@ func TestLoadRuntimeConfig(t *testing.T) {
 		}
 		if cfg.CORSOrigin != "http://localhost:3000" {
 			t.Fatalf("expected dev default CORSOrigin, got %q", cfg.CORSOrigin)
+		}
+		if cfg.CoversDir != "data/covers" {
+			t.Fatalf("expected default CoversDir=data/covers, got %q", cfg.CoversDir)
+		}
+		if cfg.AudioDir != "data/audio" {
+			t.Fatalf("expected default AudioDir=data/audio, got %q", cfg.AudioDir)
+		}
+		if cfg.TTSFallbackWAV {
+			t.Fatal("expected TTSFallbackWAV=false by default")
+		}
+	})
+
+	t.Run("loads wave2 env overrides", func(t *testing.T) {
+		cfg, err := loadRuntimeConfig(mapLookup(map[string]string{
+			"COVERS_DIR":            "/var/lib/xtruyen/covers",
+			"AUDIO_DIR":             "/var/lib/xtruyen/audio",
+			"WORKER_INTERNAL_TOKEN": "internal-secret-123",
+			"TTS_FALLBACK_WAV":      "true",
+		}))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.CoversDir != "/var/lib/xtruyen/covers" || cfg.AudioDir != "/var/lib/xtruyen/audio" || cfg.WorkerInternalToken != "internal-secret-123" || !cfg.TTSFallbackWAV {
+			t.Fatalf("unexpected wave2 config: %+v", cfg)
 		}
 	})
 
