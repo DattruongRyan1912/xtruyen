@@ -94,8 +94,15 @@ class CDPClient {
   async waitFor(predicateExpr, timeoutMs = 15000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const ok = await this.evaluate(predicateExpr);
-      if (ok) return;
+      try {
+        const ok = await this.evaluate(predicateExpr);
+        if (ok) return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/Execution context was destroyed|Cannot find context with specified id/i.test(msg)) {
+          throw err;
+        }
+      }
       await new Promise((r) => setTimeout(r, 150));
     }
     throw new Error(`Timed out waiting for condition: ${predicateExpr}`);
@@ -129,8 +136,8 @@ async function launchBrowser({ extraArgs = [] } = {}) {
     { stdio: ["ignore", "pipe", "pipe"] }
   );
 
+  let stderrBuf = "";
   const wsUrl = await new Promise((resolve, reject) => {
-    let stderrBuf = "";
     const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chrome DevTools WS. stderr=${stderrBuf}`)), 15000);
     proc.stderr.on("data", (chunk) => {
       stderrBuf += chunk.toString("utf8");
@@ -140,26 +147,42 @@ async function launchBrowser({ extraArgs = [] } = {}) {
         resolve(match[1]);
       }
     });
-    proc.on("exit", (code) => {
+    proc.once("exit", (code) => {
       clearTimeout(timer);
       reject(new Error(`Chrome exited early (${code}): ${stderrBuf}`));
     });
   });
 
-  const targetRes = await fetch(`${wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*/, "")}/json/new?about:blank`, { method: "PUT" });
-  const target = await targetRes.json();
+  const targetRes = await fetch(wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*/, "/json/list"));
+  const targets = await targetRes.json();
+  const target = targets.find((t) => t.type === "page");
+  if (!target?.webSocketDebuggerUrl) {
+    throw new Error(`No page target found in Chrome (stderr=${stderrBuf})`);
+  }
   const client = new CDPClient(target.webSocketDebuggerUrl);
   await client.connect();
   await client.send("Page.enable");
+  await client.send("Runtime.enable");
+  await client.send("DOM.enable");
   await client.send("Network.enable");
+  await client.send("Page.bringToFront");
+  await client.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 
   return {
     client,
     async dispose() {
       client.close();
-      proc.kill("SIGTERM");
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
       await new Promise((r) => setTimeout(r, 200));
-      fs.rmSync(userDataDir, { recursive: true, force: true });
+      try {
+        fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch {
+        // ignore cleanup race on macOS
+      }
     },
   };
 }
