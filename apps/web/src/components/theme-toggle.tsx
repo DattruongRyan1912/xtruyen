@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "@/components/icons";
 
@@ -10,18 +10,55 @@ type ViewTransitionDocument = Document & {
   startViewTransition?: (updateCallback: () => void) => { finished: Promise<void> };
 };
 
+function subscribeTheme(onStoreChange: () => void) {
+  const observer = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (mutation.attributeName === "data-theme") {
+        onStoreChange();
+        break;
+      }
+    }
+  });
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+
+  const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === storageKey) onStoreChange();
+  };
+
+  mediaQuery.addEventListener("change", onStoreChange);
+  window.addEventListener("storage", handleStorage);
+
+  return () => {
+    observer.disconnect();
+    mediaQuery.removeEventListener("change", onStoreChange);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function getThemeSnapshot() {
+  const attr = document.documentElement.getAttribute("data-theme");
+  if (attr === "dark") return true;
+  if (attr === "light") return false;
+  const saved = window.localStorage.getItem(storageKey);
+  return saved === "dark" || (saved === null && window.matchMedia("(prefers-color-scheme: dark)").matches);
+}
+
+function getServerThemeSnapshot() {
+  return false;
+}
+
 export function ThemeToggle() {
-  const [dark, setDark] = useState(false);
+  const dark = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
 
   useEffect(() => {
-    const currentTheme = document.documentElement.getAttribute("data-theme");
-    if (currentTheme) {
-      setDark(currentTheme === "dark");
-    } else {
-      const saved = window.localStorage.getItem(storageKey);
-      const isDark =
-        saved === "dark" || (saved === null && window.matchMedia("(prefers-color-scheme: dark)").matches);
-      setDark(isDark);
+    if (!document.documentElement.getAttribute("data-theme")) {
+      const theme = getThemeSnapshot() ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", theme);
+      document.documentElement.style.colorScheme = theme;
     }
   }, []);
 
@@ -31,11 +68,11 @@ export function ThemeToggle() {
     document.documentElement.style.colorScheme = theme;
     window.localStorage.setItem(storageKey, theme);
     document.cookie = `${storageKey}=${theme}; path=/; max-age=31536000; SameSite=Lax`;
-    setDark(nextDark);
   };
 
   const toggle = (event: React.MouseEvent<HTMLButtonElement>) => {
-    const nextDark = !dark;
+    const currentIsDark = getThemeSnapshot();
+    const nextDark = !currentIsDark;
     const rect = event.currentTarget.getBoundingClientRect();
     const hasPointerCoords = event.clientX > 0 || event.clientY > 0;
     const x = hasPointerCoords ? event.clientX : rect.left + rect.width / 2;

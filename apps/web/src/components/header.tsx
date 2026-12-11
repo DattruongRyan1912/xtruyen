@@ -296,8 +296,6 @@ export function Header() {
     };
   }, [genreMenuOpen]);
 
-  if (pathname?.startsWith("/admin")) return null;
-
   return (
     <>
       <header className="site-header">

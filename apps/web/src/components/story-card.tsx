@@ -231,7 +231,11 @@ export function LatestList({
                 </div>
                 <div className="col-time">
                   {timestamp ? (
-                    <time dateTime={timestamp} title={new Date(timestamp).toLocaleString("th-TH")}>
+                    <time
+                      dateTime={timestamp}
+                      title={new Date(timestamp).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" })}
+                      suppressHydrationWarning
+                    >
                       {relativeTime}
                     </time>
                   ) : (

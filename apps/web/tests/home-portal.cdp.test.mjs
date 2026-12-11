@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const BASE_URL = process.env.PORTAL_BASE_URL || "http://127.0.0.1:6300";
+const BASE_URL = process.env.PORTAL_BASE_URL || process.env.WEB_BASE_URL || "http://127.0.0.1:6300";
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -34,23 +34,42 @@ class CDPClient {
       this.ws.addEventListener("open", resolve, { once: true });
       this.ws.addEventListener("error", (err) => reject(err.error || new Error("WebSocket error")), { once: true });
     });
+    const rejectAll = (reason) => {
+      for (const [id, entry] of this.pending.entries()) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error(reason));
+        this.pending.delete(id);
+      }
+    };
     this.ws.addEventListener("message", (event) => {
       const msg = JSON.parse(event.data);
       if (msg.id && this.pending.has(msg.id)) {
-        const { resolve, reject } = this.pending.get(msg.id);
+        const entry = this.pending.get(msg.id);
         this.pending.delete(msg.id);
-        if (msg.error) reject(new Error(`${msg.error.message} (${msg.error.code})`));
-        else resolve(msg.result);
+        clearTimeout(entry.timer);
+        if (msg.error) entry.reject(new Error(`${msg.error.message} (${msg.error.code})`));
+        else entry.resolve(msg.result);
       } else if (msg.method) {
         this.events.push(msg);
       }
     });
+    this.ws.addEventListener("close", (ev) => rejectAll(`CDP WebSocket closed (code=${ev?.code} reason=${ev?.reason || ""})`));
+    this.ws.addEventListener("error", (ev) => rejectAll(`CDP WebSocket errored (${ev?.message || ev?.error?.message || "unknown"})`));
   }
 
   send(method, params = {}) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP WebSocket not open for ${method}`));
+    }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error(`CDP call timed out after 20000ms: ${method}`));
+        }
+      }, 20000);
+      this.pending.set(id, { resolve, reject, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
@@ -84,6 +103,9 @@ async function launchBrowser() {
     [
       "--headless=new",
       "--disable-gpu",
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
       "--no-first-run",
       "--no-default-browser-check",
       "--remote-debugging-port=0",
@@ -93,11 +115,15 @@ async function launchBrowser() {
     { stdio: ["ignore", "pipe", "pipe"] }
   );
 
+  let disposed = false;
+  let chromeStderrTail = "";
   const wsUrl = await new Promise((resolve, reject) => {
     let stderrBuf = "";
     const timer = setTimeout(() => reject(new Error(`Timed out waiting for Chrome DevTools WS. stderr=${stderrBuf}`)), 15000);
     proc.stderr.on("data", (chunk) => {
-      stderrBuf += chunk.toString("utf8");
+      const txt = chunk.toString("utf8");
+      stderrBuf += txt;
+      chromeStderrTail = (chromeStderrTail + txt).slice(-800);
       const match = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
       if (match) {
         clearTimeout(timer);
@@ -109,13 +135,20 @@ async function launchBrowser() {
       reject(new Error(`Chrome exited prematurely with code ${code}: ${stderrBuf}`));
     });
   });
+  proc.on("exit", (code, sig) => {
+    if (!disposed) {
+      console.error(`[home-portal CDP] Chrome exited unexpectedly (code=${code} sig=${sig}) stderr=${chromeStderrTail}`);
+    }
+  });
 
-  const targetRes = await fetch(wsUrl.replace("ws://", "http://").replace(/\/devtools\/browser\/.*/, "/json/list"));
+  const httpOrigin = wsUrl.replace("ws://", "http://").replace(/\/devtools\/browser\/.*/, "");
+  const targetRes = await fetch(`${httpOrigin}/json/list`);
   const targets = await targetRes.json();
   const pageTarget = targets.find((t) => t.type === "page");
   if (!pageTarget?.webSocketDebuggerUrl) {
     throw new Error("No page target found in Chrome");
   }
+  await fetch(`${httpOrigin}/json/new?about:blank`, { method: "PUT" }).catch(() => {});
 
   const cdp = new CDPClient(pageTarget.webSocketDebuggerUrl);
   await cdp.connect();
@@ -129,12 +162,18 @@ async function launchBrowser() {
   return {
     cdp,
     cleanup: () => {
+      disposed = true;
       cdp.close();
       try {
-        proc.kill("SIGKILL");
+        proc.kill("SIGTERM");
       } catch {
         // ignore
       }
+      setTimeout(() => {
+        try {
+          if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
+        } catch {}
+      }, 400);
       try {
         fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       } catch {
@@ -148,14 +187,24 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function navigateAndWait(cdp, url) {
   cdp.events.length = 0;
-  await cdp.send("Page.navigate", { url });
-  // Wait for load event or readyState complete
-  for (let i = 0; i < 60; i++) {
-    const ready = await cdp.evaluate("document.readyState");
-    if (ready === "complete") break;
-    await wait(150);
+  const nav = await cdp.send("Page.navigate", { url });
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const loaded = cdp.events.some(
+      (e) =>
+        e.method === "Page.loadEventFired" ||
+        (e.method === "Page.frameStoppedLoading" && (!nav?.frameId || e.params?.frameId === nav.frameId))
+    );
+    if (loaded) {
+      const ready = await cdp.evaluate("document.readyState").catch(() => "loading");
+      if (ready === "complete") break;
+    }
+    await wait(100);
   }
-  await wait(450);
+  await cdp.evaluate(
+    "new Promise((resolve) => { const done = () => requestAnimationFrame(() => requestAnimationFrame(resolve)); if (typeof requestIdleCallback === 'function') requestIdleCallback(done, { timeout: 1000 }); else setTimeout(done, 250); })"
+  ).catch(() => {});
+  await wait(350);
 }
 
 function getPageErrors(cdp) {
@@ -289,7 +338,7 @@ async function runTests() {
       return { lang, hasXtruyenText, coverCount: covers.length, badFrames };
     })()`);
 
-    assert.equal(brandAndCovers.lang, "th", `html lang must be 'th', got '${brandAndCovers.lang}'`);
+    assert.equal(brandAndCovers.lang, "th-TH", `html lang must be 'th-TH', got '${brandAndCovers.lang}'`);
     assert.equal(brandAndCovers.hasXtruyenText, false, "Body text must not contain XTruyen");
     assert.ok(brandAndCovers.coverCount > 0, "At least one .book-cover must be rendered on home");
     assert.deepEqual(brandAndCovers.badFrames, [], `BookCover violations: ${JSON.stringify(brandAndCovers.badFrames)}`);
@@ -594,7 +643,7 @@ async function runTests() {
     }
     console.log("PASS TC-11 (Animated Covers & Silk Bookmark)");
 
-    // TC-12: Circular Theme Reveal + Fallback without startViewTransition
+    // TC-12: Circular Theme Reveal, Hydration Consistency & Fallback without startViewTransition
     const toggleBox = await cdp.evaluate(`(() => {
       const r = document.querySelector('.theme-toggle')?.getBoundingClientRect();
       return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
@@ -647,7 +696,39 @@ async function runTests() {
     await cdp.evaluate(`(() => {
       if ('__savedStartVT' in window) document.startViewTransition = window.__savedStartVT;
     })()`);
-    console.log("PASS TC-12 (Circular Theme Reveal & Fallback)");
+
+    // Dark-mode reload hydration regression check: 0 hydration errors, aria-pressed === 'true', immediate flip
+    await cdp.evaluate(`window.localStorage.setItem('xtruyen-theme', 'dark')`);
+    await navigateAndWait(cdp, `${BASE_URL}/`);
+    const darkHydrationCheck = await cdp.evaluate(`(async () => {
+      const btn = document.querySelector('.theme-toggle');
+      const themeBefore = document.documentElement.getAttribute('data-theme');
+      const pressedBefore = btn?.getAttribute('aria-pressed');
+      btn?.click();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return {
+        themeBefore,
+        pressedBefore,
+        themeAfterClick: document.documentElement.getAttribute('data-theme'),
+        pressedAfterClick: btn?.getAttribute('aria-pressed'),
+      };
+    })()`);
+    assert.equal(darkHydrationCheck.themeBefore, "dark", "Dark theme must apply before hydration");
+    assert.equal(
+      darkHydrationCheck.pressedBefore,
+      "true",
+      `TC-12 hydration regression: aria-pressed must sync to 'true' in dark mode (${JSON.stringify(darkHydrationCheck)})`
+    );
+    assert.equal(
+      darkHydrationCheck.themeAfterClick,
+      "light",
+      `TC-12 hydration regression: first click from dark mode must flip to light (${JSON.stringify(darkHydrationCheck)})`
+    );
+    assert.equal(darkHydrationCheck.pressedAfterClick, "false");
+    assert.deepEqual(getPageErrors(cdp), [], "TC-12 hydration regression: 0 console/hydration errors on dark reload");
+    await cdp.evaluate(`window.localStorage.removeItem('xtruyen-theme')`);
+    await wait(550);
+    console.log("PASS TC-12 (Circular Theme Reveal, Dark Hydration & Fallback)");
 
     // TC-13: Audio "Sonic Ribbon" Interactive Waveform — Zero Fake MP3
     const audioInitial = await cdp.evaluate(`(() => {
@@ -877,11 +958,15 @@ async function runTests() {
     // Wait for fonts & warm-up scroll/hover to clear initial paint, then assert dLayout === 0
     await cdp.evaluate(`document.fonts.ready`);
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 10 });
-    await wait(120);
+    for (const wy of [350, 800, 1300]) {
+      await cdp.evaluate(`window.scrollTo({ top: ${wy}, behavior: 'instant' })`);
+      await wait(80);
+    }
     await cdp.evaluate(`window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' })`);
-    await wait(120);
+    await wait(140);
     await cdp.evaluate(`window.scrollTo({ top: 0, behavior: 'instant' })`);
-    await wait(120);
+    // Wait for any 1.1s Odometer IntersectionObserver count-up triggered during warmup to finish
+    await wait(1250);
 
     const metricsBefore = await cdp.send("Performance.getMetrics");
     const layoutBefore = metricsBefore.metrics.find((m) => m.name === "LayoutCount")?.value ?? -1;
@@ -958,20 +1043,27 @@ async function runTests() {
           theme: document.documentElement.getAttribute('data-theme') || 'auto',
           textContrast: Number(ratio(textRgb, effectiveBg).toFixed(2)),
           mutedContrast: Number(ratio(mutedRgb, effectiveBg).toFixed(2)),
+          bodyColor: getComputedStyle(textEl).color,
+          mutedColor: getComputedStyle(mutedEl).color,
+          mutedTag: mutedEl?.tagName,
+          mutedClass: mutedEl?.className,
+          canvasStr,
+          washStr: getComputedStyle(washEl).backgroundColor,
         };
       })()`);
     };
 
     const wcag1 = await checkWcagContrast();
-    assert.ok(wcag1.textContrast >= 4.5, `WCAG AA failed for text (${wcag1.theme}): ${wcag1.textContrast}`);
-    assert.ok(wcag1.mutedContrast >= 4.5, `WCAG AA failed for muted (${wcag1.theme}): ${wcag1.mutedContrast}`);
+    assert.ok(wcag1.textContrast >= 4.5, `WCAG AA failed for text (${wcag1.theme}): ${JSON.stringify(wcag1)}`);
+    assert.ok(wcag1.mutedContrast >= 4.5, `WCAG AA failed for muted (${wcag1.theme}): ${JSON.stringify(wcag1)}`);
 
     await cdp.evaluate(`document.querySelector('.theme-toggle')?.click()`);
     await wait(950);
+    await cdp.evaluate(`Promise.race([Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming?.().iterations !== Infinity).map((a) => a.finished)), new Promise((r) => setTimeout(r, 1500))]).catch(() => {})`);
     const wcag2 = await checkWcagContrast();
     assert.notEqual(wcag2.theme, wcag1.theme);
-    assert.ok(wcag2.textContrast >= 4.5, `WCAG AA failed for text (${wcag2.theme}): ${wcag2.textContrast}`);
-    assert.ok(wcag2.mutedContrast >= 4.5, `WCAG AA failed for muted (${wcag2.theme}): ${wcag2.mutedContrast}`);
+    assert.ok(wcag2.textContrast >= 4.5, `WCAG AA failed for text (${wcag2.theme}): ${JSON.stringify(wcag2)}`);
+    assert.ok(wcag2.mutedContrast >= 4.5, `WCAG AA failed for muted (${wcag2.theme}): ${JSON.stringify(wcag2)}`);
 
     // Reduced-motion hides cursor lamp
     await cdp.send("Emulation.setEmulatedMedia", {
@@ -1006,14 +1098,19 @@ async function runTests() {
     assert.equal(truyenBackdrop.exists, true, "Non-home public route must render .ambient-backdrop");
     assert.equal(truyenBackdrop.tone, "crimson", "Non-home route must reset data-backdrop-tone to crimson");
 
-    // /admin exclusion
-    await navigateAndWait(cdp, `${BASE_URL}/admin`);
-    const adminBackdrop = await cdp.evaluate(`({
+    // /admin removal (404) & /demo backdrop check
+    const adminHttp = await fetch(`${BASE_URL}/admin`);
+    assert.equal(adminHttp.status, 404, "/admin must return 404 in apps/web");
+
+    await navigateAndWait(cdp, `${BASE_URL}/demo`);
+    const demoBackdrop = await cdp.evaluate(`({
       hasBackdrop: Boolean(document.querySelector('.ambient-backdrop')),
+      tone: document.documentElement.getAttribute('data-backdrop-tone'),
       hasHeader: Boolean(document.querySelector('.site-header')),
     })`);
-    assert.equal(adminBackdrop.hasBackdrop, false, "/admin must not render .ambient-backdrop");
-    assert.equal(adminBackdrop.hasHeader, false, "/admin must not render .site-header");
+    assert.equal(demoBackdrop.hasBackdrop, true, "/demo must render .ambient-backdrop");
+    assert.equal(demoBackdrop.tone, "crimson", "/demo must use crimson backdrop tone");
+    assert.equal(demoBackdrop.hasHeader, true, "/demo must render .site-header");
     assert.deepEqual(getPageErrors(cdp), [], "Zero runtime errors across Option C CDP tests");
     console.log(`PASS TC-16 (Option C Backdrop, dLayout=${dLayout}, contrast=${wcag1.theme}:${wcag1.textContrast}/${wcag1.mutedContrast}, ${wcag2.theme}:${wcag2.textContrast}/${wcag2.mutedContrast})`);
 
@@ -1202,12 +1299,25 @@ async function runTests() {
     console.log(`PASS TC-18 (Book Fan Shelf, desktopCols=${shelfDesktop.cols}, cards=${shelfDesktop.cardCount}, dLayout=${fanDLayout}, mobileCols=${shelfMobile.cols})`);
 
     console.log("ALL CDP TESTS PASSED!");
+    suiteCompleted = true;
   } finally {
     cleanup();
   }
 }
 
-runTests().catch((err) => {
-  console.error(err);
-  process.exit(1);
+let suiteCompleted = false;
+process.on("beforeExit", () => {
+  if (!suiteCompleted) {
+    console.error("FATAL: home-portal.cdp.test.mjs drained before reaching ALL CDP TESTS PASSED!");
+    process.exit(1);
+  }
 });
+
+runTests()
+  .then(() => {
+    assert.equal(suiteCompleted, true, "home-portal suite must reach explicit completion sentinel");
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Sans_Thai, Noto_Serif_Thai } from "next/font/google";
+import Script from "next/script";
 import { AmbientBackdrop } from "@/components/ambient-backdrop";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
 import { ServiceWorkerRegister } from "@/components/service-worker-register";
+import { TH_COPY } from "@/lib/copy.th";
+import { buildWebsiteJsonLd, serializeJsonLd, SITE_LOCALE, SITE_NAME, SITE_URL } from "@/lib/seo";
 import "./globals.css";
 
 const thaiSans = IBM_Plex_Sans_Thai({
@@ -21,34 +24,39 @@ const thaiSerif = Noto_Serif_Thai({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:6300"),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "NovellaThai — คลังนิยายออนไลน์และนิยายเสียง",
-    template: "%s | NovellaThai",
+    default: `${SITE_NAME} — ${TH_COPY.brand.tagline}`,
+    template: `%s | ${SITE_NAME}`,
   },
-  description: "สำรวจนิยายแปล นิยายแต่ง ติดตามตอนใหม่ล่าสุด และรับฟังนิยายเสียงบน NovellaThai",
-  applicationName: "NovellaThai",
+  description: TH_COPY.brand.description,
+  applicationName: SITE_NAME,
   openGraph: {
     type: "website",
-    locale: "th_TH",
-    siteName: "NovellaThai",
-    title: "NovellaThai — คลังนิยายออนไลน์และนิยายเสียง",
-    description: "สำรวจนิยายแปล นิยายแต่ง ติดตามตอนใหม่ล่าสุด และรับฟังนิยายเสียงบน NovellaThai",
+    locale: SITE_LOCALE,
+    siteName: SITE_NAME,
+    title: `${SITE_NAME} — ${TH_COPY.brand.tagline}`,
+    description: TH_COPY.brand.description,
   },
   twitter: { card: "summary" },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const websiteJsonLd = buildWebsiteJsonLd(SITE_URL);
   return (
-    <html lang="th" data-backdrop-tone="crimson" className={`${thaiSans.variable} ${thaiSerif.variable}`} suppressHydrationWarning>
-      <head>
-        <script
+    <html lang="th-TH" data-backdrop-tone="crimson" className={`${thaiSans.variable} ${thaiSerif.variable}`} suppressHydrationWarning>
+      <body>
+        <Script
+          id="novellathai-theme-init"
+          strategy="beforeInteractive"
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var k='xtruyen-theme';var s=localStorage.getItem(k);var p=window.matchMedia('(prefers-color-scheme: dark)').matches;var d=s==='dark'||(s===null&&p);var t=d?'dark':'light';var r=document.documentElement;r.setAttribute('data-theme',t);r.style.colorScheme=t;}catch(e){}})();`,
           }}
         />
-      </head>
-      <body>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteJsonLd) }}
+        />
         <AmbientBackdrop />
         <Header />
         <main>{children}</main>

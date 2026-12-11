@@ -1,5 +1,15 @@
 import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
-  return { name: "XTruyen", short_name: "XTruyen", description: "Nền tảng đọc truyện chữ và audio.", start_url: "/", display: "standalone", background_color: "#f7f6f2", theme_color: "#8e2f38", lang: "vi", icons: [] };
+  return {
+    name: "NovellaThai",
+    short_name: "NovellaThai",
+    description: "คลังนิยายออนไลน์และนิยายเสียงภาษาไทย อัปเดตตอนใหม่ต่อเนื่องทุกวัน",
+    start_url: "/",
+    display: "standalone",
+    background_color: "#f6f4ef",
+    theme_color: "#9b2c38",
+    lang: "th-TH",
+    icons: [],
+  };
 }

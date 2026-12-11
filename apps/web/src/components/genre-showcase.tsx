@@ -49,7 +49,7 @@ export function GenreShowcase({
 }) {
   const hasLiveGenres = collections.length > 0;
   const shelves: ShelfItem[] = hasLiveGenres
-    ? collections.map(({ genre, stories, total }, index) => ({
+    ? collections.slice(0, 4).map(({ genre, stories, total }, index) => ({
         key: genre.id,
         kicker: "หมวดหมู่แนะนำ",
         title: genre.name,

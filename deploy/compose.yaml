@@ -29,10 +29,13 @@ services:
       dockerfile: deploy/Dockerfile.api
     restart: unless-stopped
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       APP_ENV: production
       HTTP_ADDR: :6080
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://novellathai.com,https://admin.novellathai.com}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-.novellathai.com}
       SEED_SYNTHETIC: "false"
       MIGRATIONS_DIR: /app/migrations
       DATABASE_URL: postgres://xtruyen:${POSTGRES_PASSWORD}@postgres:5432/xtruyen?sslmode=disable
@@ -45,7 +48,7 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "18111:6080"
+      - "127.0.0.1:18111:6080"
 
   web:
     build:
@@ -56,13 +59,38 @@ services:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
         API_INTERNAL_URL: http://api:6080
     restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
     environment:
       API_INTERNAL_URL: http://api:6080
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
     depends_on:
       - api
     ports:
-      - "18110:6300"
+      - "127.0.0.1:18110:6300"
+
+  admin:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.admin
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_ADMIN_URL:-https://admin.novellathai.com}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://novellathai.com}
+        API_INTERNAL_URL: http://api:6080
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      API_INTERNAL_URL: http://api:6080
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_ADMIN_URL:-https://admin.novellathai.com}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://novellathai.com}
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:18112:6301"
 
 volumes:
   xtruyen-postgres:

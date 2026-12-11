@@ -1,11 +1,68 @@
-import { getTaxonomyStories } from "@/lib/api";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { getGenres, getTaxonomyStories } from "@/lib/api";
+import { formatTaxonomySlugLabel, TH_COPY } from "@/lib/copy.th";
 import { routes } from "@/lib/routes";
+import { absoluteUrl, buildBreadcrumbJsonLd, buildPageMetadata, serializeJsonLd } from "@/lib/seo";
 import { StoryList } from "@/components/story-card";
 
 export const dynamic = "force-dynamic";
 
-export default async function GenrePage({ params }: { params: Promise<{ slug: string }> }) {
+type Props = { params: Promise<{ slug: string }> };
+
+async function resolveGenreName(slug: string) {
+  try {
+    const genres = await getGenres();
+    const matched = genres.find((item) => item.slug === slug);
+    if (matched?.name) return matched.name;
+  } catch {
+    // Fallback to readable taxonomy label
+  }
+  return formatTaxonomySlugLabel(slug);
+}
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const result = await getTaxonomyStories("genres", slug);
-  return <div className="shell page-space"><div className="page-heading"><p className="eyebrow">Thể loại</p><h1>{slug.replaceAll("-", " ")}</h1><p className="muted">Những truyện thuộc thể loại này.</p></div><StoryList stories={result.items} /><p className="back-link"><a href={routes.catalog()}>← Quay lại danh sách</a></p></div>;
+  const genreName = await resolveGenreName(slug);
+  return buildPageMetadata({
+    title: `${TH_COPY.taxonomy.genreEyebrow}: ${genreName}`,
+    description: TH_COPY.taxonomy.genreSubtitle,
+    path: routes.genre(slug),
+  });
+}
+
+export default async function GenrePage({ params }: Props) {
+  const { slug } = await params;
+  const [result, genreName] = await Promise.all([
+    getTaxonomyStories("genres", slug),
+    resolveGenreName(slug),
+  ]);
+
+  const breadcrumbJsonLd = buildBreadcrumbJsonLd([
+    { name: TH_COPY.nav.home, url: absoluteUrl(routes.home()) },
+    { name: TH_COPY.catalog.title, url: absoluteUrl(routes.catalog()) },
+    { name: genreName, url: absoluteUrl(routes.genre(slug)) },
+  ]);
+
+  return (
+    <div className="shell page-space">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbJsonLd) }} />
+      <nav className="breadcrumb" aria-label="เส้นทางนำทาง">
+        <Link href={routes.home()}>{TH_COPY.nav.home}</Link>
+        <span aria-hidden="true">/</span>
+        <Link href={routes.catalog()}>{TH_COPY.catalog.title}</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{genreName}</span>
+      </nav>
+      <div className="page-heading">
+        <p className="eyebrow">{TH_COPY.taxonomy.genreEyebrow}</p>
+        <h1>{genreName}</h1>
+        <p className="muted">{TH_COPY.taxonomy.genreSubtitle}</p>
+      </div>
+      <StoryList stories={result.items} />
+      <p className="back-link">
+        <Link href={routes.catalog()}>{TH_COPY.taxonomy.backToCatalog}</Link>
+      </p>
+    </div>
+  );
 }

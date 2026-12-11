@@ -8,8 +8,14 @@
     "lint:web": "pnpm --filter @xtruyen/web lint",
     "typecheck:web": "pnpm --filter @xtruyen/web typecheck",
     "test:web": "pnpm --filter @xtruyen/web test",
+    "dev:admin": "pnpm --filter @novellathai/admin dev",
+    "build:admin": "pnpm --filter @novellathai/admin build",
+    "lint:admin": "pnpm --filter @novellathai/admin lint",
+    "typecheck:admin": "pnpm --filter @novellathai/admin typecheck",
+    "test:admin": "pnpm --filter @novellathai/admin test",
     "check:openapi": "node scripts/validate-openapi.mjs",
     "check:web": "pnpm lint:web && pnpm typecheck:web && pnpm build:web",
-    "test": "pnpm test:web"
+    "check:admin": "pnpm lint:admin && pnpm typecheck:admin && pnpm build:admin",
+    "test": "node --test apps/web/tests/*.unit.test.mjs && node --test apps/admin/tests/*.unit.test.mjs"
   }
 }

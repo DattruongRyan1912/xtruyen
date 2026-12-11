@@ -3,7 +3,16 @@ import { notFound } from "next/navigation";
 import { getChapter } from "@/lib/api";
 import { ReaderExperience } from "@/components/reader-experience";
 import { EngagementPanel } from "@/components/engagement-panel";
+import { TH_COPY } from "@/lib/copy.th";
 import { publicTitle } from "@/lib/presentation";
+import { routes } from "@/lib/routes";
+import {
+  absoluteUrl,
+  buildBreadcrumbJsonLd,
+  buildChapterJsonLd,
+  buildPageMetadata,
+  serializeJsonLd,
+} from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
@@ -12,16 +21,34 @@ type Props = { params: Promise<{ slug: string; chapter: string }> };
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug, chapter } = await params;
   const data = await getChapter(slug, chapter);
-  if (!data) return { title: "Không tìm thấy chương" };
-  const chapterTitle = publicTitle(data.chapter.title, `Chương ${data.chapter.number}`);
-  return { title: `${data.story.title} — ${chapterTitle}`, description: `Đọc ${chapterTitle} của ${data.story.title}.` };
+  if (!data) notFound();
+  const chapterTitle = publicTitle(data.chapter.title, `${TH_COPY.chapter.chapterPrefix} ${data.chapter.number}`);
+  return buildPageMetadata({
+    title: `${data.story.title} — ${chapterTitle}`,
+    description: `อ่าน ${chapterTitle} จากเรื่อง ${data.story.title} บน NovellaThai`,
+    path: routes.chapter(data.story.slug, data.chapter.slug),
+    type: "article",
+  });
 }
 
 export default async function ReaderPage({ params }: Props) {
   const { slug, chapter } = await params;
   const data = await getChapter(slug, chapter);
   if (!data) notFound();
-  const chapterTitle = publicTitle(data.chapter.title, `Chương ${data.chapter.number}`);
-  const jsonLd = { "@context": "https://schema.org", "@type": "Article", headline: chapterTitle, isPartOf: { "@type": "Book", name: data.story.title }, inLanguage: "vi" };
-  return <div className="shell page-space"><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} /><ReaderExperience data={data} /><EngagementPanel storySlug={data.story.slug} chapterSlug={data.chapter.slug} /></div>;
+  const chapterTitle = publicTitle(data.chapter.title, `${TH_COPY.chapter.chapterPrefix} ${data.chapter.number}`);
+  const chapterJsonLd = buildChapterJsonLd(data.story, data.chapter, chapterTitle);
+  const breadcrumbJsonLd = buildBreadcrumbJsonLd([
+    { name: TH_COPY.nav.home, url: absoluteUrl(routes.home()) },
+    { name: data.story.title, url: absoluteUrl(routes.story(data.story.slug)) },
+    { name: chapterTitle, url: absoluteUrl(routes.chapter(data.story.slug, data.chapter.slug)) },
+  ]);
+
+  return (
+    <div className="shell page-space">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(chapterJsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbJsonLd) }} />
+      <ReaderExperience data={data} />
+      <EngagementPanel storySlug={data.story.slug} chapterSlug={data.chapter.slug} />
+    </div>
+  );
 }

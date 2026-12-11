@@ -104,7 +104,7 @@ func (p *Postgres) UpsertProgress(ctx context.Context, userID *int64, deviceID, 
 	var storyID, chapterID int64
 	if err := p.pool.QueryRow(ctx, `
 		SELECT s.id, c.id FROM stories s JOIN chapters c ON c.story_id = s.id
-		WHERE s.slug = $1 AND c.slug = $2 AND s.visibility = 'public' AND c.visibility = 'public'`, storySlug, chapterSlug).Scan(&storyID, &chapterID); err != nil {
+		WHERE s.slug = $1 AND c.slug = $2 AND s.visibility = 'public' AND s.deleted_at IS NULL AND c.visibility = 'public' AND c.deleted_at IS NULL`, storySlug, chapterSlug).Scan(&storyID, &chapterID); err != nil {
 		return fmt.Errorf("resolve progress target: %w", err)
 	}
 	if userID != nil {
@@ -168,7 +168,7 @@ func (p *Postgres) ListProgress(ctx context.Context, userID *int64, deviceID str
 
 func (p *Postgres) SetBookmark(ctx context.Context, userID int64, storySlug string, enabled bool) error {
 	var storyID int64
-	if err := p.pool.QueryRow(ctx, `SELECT id FROM stories WHERE slug = $1 AND visibility = 'public'`, storySlug).Scan(&storyID); err != nil {
+	if err := p.pool.QueryRow(ctx, `SELECT id FROM stories WHERE slug = $1 AND visibility = 'public' AND deleted_at IS NULL`, storySlug).Scan(&storyID); err != nil {
 		return fmt.Errorf("resolve bookmark story: %w", err)
 	}
 	if enabled {
@@ -190,7 +190,7 @@ func (p *Postgres) GetEngagement(ctx context.Context, userID int64, storySlug st
 		SELECT EXISTS (SELECT 1 FROM bookmarks b WHERE b.user_id = $1 AND b.story_id = s.id),
 		 COALESCE((SELECT r.value FROM ratings r WHERE r.user_id = $1 AND r.story_id = s.id), 0),
 		 s.rating_count, s.rating_average::float8
-		FROM stories s WHERE s.slug = $2 AND s.visibility = 'public'`, userID, storySlug).
+		FROM stories s WHERE s.slug = $2 AND s.visibility = 'public' AND s.deleted_at IS NULL`, userID, storySlug).
 		Scan(&result.Bookmarked, &result.Rating, &result.RatingCount, &result.RatingAvg)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, fmt.Errorf("story not found")
@@ -211,7 +211,7 @@ func (p *Postgres) SetRating(ctx context.Context, userID int64, storySlug string
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var storyID int64
-	if err := tx.QueryRow(ctx, `SELECT id FROM stories WHERE slug = $1 AND visibility = 'public'`, storySlug).Scan(&storyID); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT id FROM stories WHERE slug = $1 AND visibility = 'public' AND deleted_at IS NULL`, storySlug).Scan(&storyID); err != nil {
 		return fmt.Errorf("resolve rating story: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO ratings (user_id, story_id, value) VALUES ($1, $2, $3) ON CONFLICT (user_id, story_id) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, userID, storyID, value); err != nil {
@@ -230,12 +230,12 @@ func (p *Postgres) AddComment(ctx context.Context, userID int64, storySlug, chap
 	var storyID, chapterID int64
 	var chapterIDValue any
 	if strings.TrimSpace(chapterSlug) == "" {
-		if err := p.pool.QueryRow(ctx, `SELECT id FROM stories WHERE slug = $1 AND visibility = 'public'`, storySlug).Scan(&storyID); err != nil {
+		if err := p.pool.QueryRow(ctx, `SELECT id FROM stories WHERE slug = $1 AND visibility = 'public' AND deleted_at IS NULL`, storySlug).Scan(&storyID); err != nil {
 			return domain.Comment{}, fmt.Errorf("resolve comment story: %w", err)
 		}
 		chapterIDValue = nil
 	} else {
-		if err := p.pool.QueryRow(ctx, `SELECT s.id, c.id FROM stories s JOIN chapters c ON c.story_id = s.id WHERE s.slug = $1 AND c.slug = $2 AND s.visibility = 'public' AND c.visibility = 'public'`, storySlug, chapterSlug).Scan(&storyID, &chapterID); err != nil {
+		if err := p.pool.QueryRow(ctx, `SELECT s.id, c.id FROM stories s JOIN chapters c ON c.story_id = s.id WHERE s.slug = $1 AND c.slug = $2 AND s.visibility = 'public' AND s.deleted_at IS NULL AND c.visibility = 'public' AND c.deleted_at IS NULL`, storySlug, chapterSlug).Scan(&storyID, &chapterID); err != nil {
 			return domain.Comment{}, fmt.Errorf("resolve comment chapter: %w", err)
 		}
 		chapterIDValue = chapterID

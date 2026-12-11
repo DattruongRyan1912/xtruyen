@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { AudioWave } from "@/components/animated/audio-wave";
 import { audioUrl, ttsVoices } from "@/lib/api";
+import { formatThaiNumber, TH_COPY } from "@/lib/copy.th";
 import { publicTitle } from "@/lib/presentation";
 import type { AudioTrack } from "@/lib/types";
 
@@ -16,16 +17,24 @@ function formatTime(value: number) {
   return `${minutes}:${seconds}`;
 }
 
+const AUDIO_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
+const SLEEP_MINUTES = [0, 15, 30, 45, 60] as const;
+
 export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: AudioTrack[] }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const wantPlayRef = useRef(false);
   const [selectedId, setSelectedId] = useState(tracks[0]?.id ?? "");
   const [voice, setVoice] = useState<string>(ttsVoices[0].id);
+  const [speed, setSpeed] = useState<number>(1);
+  const [sleepMinutes, setSleepMinutes] = useState<number>(0);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number>(0);
+  const [sleepNotice, setSleepNotice] = useState<string>("");
   const [state, setState] = useState<PlayerState>("idle");
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(1);
-  const selected = useMemo(() => tracks.find((track) => track.id === selectedId) ?? tracks[0], [selectedId, tracks]);
+  const selectedIndex = Math.max(0, tracks.findIndex((track) => track.id === selectedId));
+  const selected = tracks[selectedIndex] ?? tracks[0];
 
   const chapterSlug = selected?.chapterSlug ?? `chuong-${selected?.sequence ?? 1}`;
   const baseSource = selected?.mediaUrl?.trim() || audioUrl(storySlug, chapterSlug, voice);
@@ -37,10 +46,36 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
   }, [volume]);
 
   useEffect(() => {
-    wantPlayRef.current = false;
+    if (audioRef.current) audioRef.current.playbackRate = speed;
+  }, [speed, mediaSource]);
+
+  useEffect(() => {
+    if (sleepMinutes <= 0) {
+      setSleepRemainingSec(0);
+      return;
+    }
+    setSleepNotice("");
+    setSleepRemainingSec(sleepMinutes * 60);
+    const timer = window.setInterval(() => {
+      setSleepRemainingSec((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          wantPlayRef.current = false;
+          audioRef.current?.pause();
+          setSleepMinutes(0);
+          setSleepNotice("หยุดเล่นอัตโนมัติตามเวลาที่ตั้งไว้แล้ว");
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [sleepMinutes]);
+
+  useEffect(() => {
     setCurrentTime(0);
     setDuration(0);
-    setState("idle");
+    setState(wantPlayRef.current ? "loading" : "idle");
     setRetry(0);
   }, [baseSource]);
 
@@ -48,13 +83,30 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
 
   const displayDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const canPlay = state !== "error";
+  const hasPreviousTrack = selectedIndex > 0;
+  const hasNextTrack = selectedIndex < tracks.length - 1;
   const voiceLabel = ttsVoices.find((item) => item.id === voice)?.label ?? voice;
+
+  function selectTrackByOffset(offset: -1 | 1) {
+    const nextTrack = tracks[selectedIndex + offset];
+    if (!nextTrack) return;
+    setSelectedId(nextTrack.id);
+  }
+
+  function retryPlayback() {
+    wantPlayRef.current = true;
+    setState("loading");
+    setRetry((value) => value + 1);
+  }
 
   function resumeIfRequested() {
     const audio = audioRef.current;
     if (!audio || !wantPlayRef.current || !audio.paused) return;
-    void audio.play().catch(() => {
-      /* Retry path remounts the element and calls this again. */
+    void audio.play().catch((err: unknown) => {
+      const name = err instanceof DOMException ? err.name : "";
+      if (name === "AbortError") return;
+      wantPlayRef.current = false;
+      setState(name === "NotAllowedError" ? "paused" : "error");
     });
   }
 
@@ -68,8 +120,11 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
     }
     wantPlayRef.current = true;
     setState("loading");
-    void audio.play().catch(() => {
-      setState("loading");
+    void audio.play().catch((err: unknown) => {
+      const name = err instanceof DOMException ? err.name : "";
+      if (name === "AbortError") return;
+      wantPlayRef.current = false;
+      setState(name === "NotAllowedError" ? "paused" : "error");
     });
   }
 
@@ -81,47 +136,82 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
   const stateLabel =
     state === "loading"
       ? retry > 0
-        ? "Đang tạo giọng đọc lần đầu (1–2 phút). Giữ trang, file sẽ phát khi xong."
-        : "Đang tải file giọng đọc…"
+        ? "กำลังสร้างไฟล์เสียงครั้งแรก (1–2 นาที) กรุณาเปิดหน้านี้ค้างไว้ เสียงจะเล่นอัตโนมัติเมื่อเสร็จ"
+        : "กำลังโหลดไฟล์เสียงบรรยาย…"
       : state === "playing"
-        ? "Đang phát"
+        ? "กำลังเล่น"
         : state === "paused"
-          ? "Đã tạm dừng"
+          ? "หยุดชั่วคราว"
           : state === "ended"
-            ? "Đã nghe xong chương"
+            ? "เล่นจบตอนนี้แล้ว"
             : state === "error"
-              ? "Không phát được audio. Thử lại hoặc chọn giọng khác."
-              : `Sẵn sàng nghe · ${voiceLabel}`;
+              ? "ไม่สามารถเล่นเสียงได้ กรุณาลองใหม่หรือเปลี่ยนเสียงบรรยาย"
+              : `พร้อมฟัง · ${voiceLabel}`;
 
   return (
-    <section className="audio-player" aria-labelledby="audio-heading" data-audio-mode="media" data-chapter-slug={chapterSlug}>
+    <section
+      className="audio-player"
+      aria-labelledby="audio-heading"
+      data-audio-mode="media"
+      data-chapter-slug={chapterSlug}
+    >
       <div className="audio-player-top">
         <div className="section-heading">
           <div>
-            <p className="eyebrow">Nghe truyện</p>
-            <h2 id="audio-heading">Audio đọc theo nội dung chương</h2>
-            <p className="audio-description">Giọng neural được render một lần rồi lưu file. Nghe lại không gọi TTS.</p>
+            <p className="eyebrow">{TH_COPY.audio.playerEyebrow}</p>
+            <h2 id="audio-heading">{TH_COPY.audio.playerTitle}</h2>
+            <p className="audio-description">{TH_COPY.audio.playerDesc}</p>
           </div>
-          <span className="muted">{tracks.length} chương</span>
+          <span className="muted">
+            {formatThaiNumber(tracks.length)} {TH_COPY.story.chaptersUnit}
+          </span>
         </div>
       </div>
       <div className="audio-toolbar">
         <label className="audio-select">
-          Chọn chương
+          {TH_COPY.audio.selectChapter}
           <select value={selected.id} onChange={(event) => setSelectedId(event.target.value)}>
             {tracks.map((track) => (
               <option value={track.id} key={track.id}>
-                {track.sequence}. {publicTitle(track.title, `Chương ${track.sequence}`)}
+                {track.sequence}. {publicTitle(track.title, `${TH_COPY.chapter.chapterPrefix} ${track.sequence}`)}
               </option>
             ))}
           </select>
         </label>
         <label className="audio-select">
-          Giọng đọc
+          {TH_COPY.audio.selectVoice}
           <select value={voice} onChange={(event) => setVoice(event.target.value)}>
             {ttsVoices.map((item) => (
               <option value={item.id} key={item.id}>
                 {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="audio-select audio-select-compact">
+          ความเร็วเสียง
+          <select
+            aria-label="ความเร็วเสียง"
+            value={String(speed)}
+            onChange={(event) => setSpeed(Number(event.target.value))}
+          >
+            {AUDIO_SPEEDS.map((rate) => (
+              <option value={String(rate)} key={rate}>
+                {rate}x
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="audio-select audio-select-compact">
+          ตั้งเวลาปิด
+          <select
+            aria-label="ตั้งเวลาปิด"
+            value={String(sleepMinutes)}
+            onChange={(event) => setSleepMinutes(Number(event.target.value))}
+          >
+            {SLEEP_MINUTES.map((mins) => (
+              <option value={String(mins)} key={mins}>
+                {mins === 0 ? "ปิด" : `${mins} นาที`}
               </option>
             ))}
           </select>
@@ -137,6 +227,7 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
           if (wantPlayRef.current) setState("loading");
         }}
         onLoadedMetadata={(event) => {
+          event.currentTarget.playbackRate = speed;
           const value = event.currentTarget.duration;
           if (Number.isFinite(value) && value > 0) setDuration(value);
         }}
@@ -156,32 +247,73 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
           const value = event.currentTarget.duration;
           if (Number.isFinite(value) && value > 0) setDuration(value);
         }}
-        onPlaying={() => setState("playing")}
+        onPlaying={(event) => {
+          event.currentTarget.playbackRate = speed;
+          setState("playing");
+        }}
         onPause={(event) => setState(event.currentTarget.ended ? "ended" : "paused")}
         onEnded={() => {
           wantPlayRef.current = false;
           setState("ended");
           setCurrentTime(0);
         }}
-        onError={() => {
-          if (retry >= 12) {
+        onError={(event) => {
+          const code = event.currentTarget.error?.code;
+          if (code === 4 || retry >= 2) {
+            wantPlayRef.current = false;
             setState("error");
             return;
           }
           setState("loading");
-          window.setTimeout(() => setRetry((value) => value + 1), 8000);
+          window.setTimeout(() => setRetry((value) => value + 1), 1500);
         }}
       >
-        Trình duyệt không hỗ trợ audio.
+        {TH_COPY.audio.unsupported}
       </audio>
       <div className="audio-controls">
-        <button className="audio-main-button" type="button" onClick={togglePlayback} disabled={!canPlay} aria-label={state === "playing" ? "Tạm dừng" : "Phát"}>
+        <button
+          className="audio-control-button"
+          type="button"
+          onClick={() => selectTrackByOffset(-1)}
+          disabled={!hasPreviousTrack}
+          aria-label="ตอนก่อนหน้า"
+        >
+          <Icon name="arrow-left" size={18} />
+        </button>
+        <button
+          className="audio-main-button"
+          type="button"
+          onClick={togglePlayback}
+          disabled={!canPlay}
+          aria-label={state === "playing" ? "หยุดชั่วคราว" : "เล่นเสียง"}
+        >
           <Icon name={state === "playing" ? "pause" : "play"} size={19} />
         </button>
-        <button className="audio-control-button" type="button" onClick={() => skip(-15)} disabled={!canPlay} aria-label="Lùi 15 giây">
+        <button
+          className="audio-control-button"
+          type="button"
+          onClick={() => selectTrackByOffset(1)}
+          disabled={!hasNextTrack}
+          aria-label="ตอนถัดไป"
+        >
+          <Icon name="arrow-right" size={18} />
+        </button>
+        <button
+          className="audio-control-button"
+          type="button"
+          onClick={() => skip(-15)}
+          disabled={!canPlay}
+          aria-label="ย้อนหลัง 15 วินาที"
+        >
           <Icon name="skip-back" size={18} />
         </button>
-        <button className="audio-control-button" type="button" onClick={() => skip(15)} disabled={!canPlay} aria-label="Tua 15 giây">
+        <button
+          className="audio-control-button"
+          type="button"
+          onClick={() => skip(15)}
+          disabled={!canPlay}
+          aria-label="กรอไปข้างหน้า 15 วินาที"
+        >
           <Icon name="skip-forward" size={18} />
         </button>
         <input
@@ -197,21 +329,52 @@ export function AudioPlayer({ storySlug, tracks }: { storySlug: string; tracks: 
             setCurrentTime(value);
             if (audioRef.current) audioRef.current.currentTime = value;
           }}
-          aria-label="Tiến độ audio"
+          aria-label="ความคืบหน้าเสียง"
         />
         <span className="audio-time">
           {formatTime(currentTime)} / {formatTime(displayDuration)}
         </span>
         <label className="audio-volume">
           <Icon name="volume" size={17} />
-          <span className="sr-only">Âm lượng</span>
-          <input type="range" min="0" max="1" step="0.05" value={volume} onChange={(event) => setVolume(Number(event.target.value))} aria-label="Âm lượng" />
+          <span className="sr-only">ระดับเสียง</span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            value={volume}
+            onChange={(event) => setVolume(Number(event.target.value))}
+            aria-label="ระดับเสียง"
+          />
         </label>
       </div>
-      <p className={`audio-status audio-status-${state}`} role="status" style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem" }}>
-        <AudioWave isPlaying={state === "playing"} size="sm" />
-        <span>{stateLabel}</span>
-      </p>
+      <div className="audio-status-row">
+        <p
+          className={state === "error" ? "audio-status audio-status-error" : "audio-status audio-status-" + state}
+          role="status"
+          style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem" }}
+        >
+          <AudioWave isPlaying={state === "playing"} size="sm" />
+          <span>{sleepNotice || stateLabel}</span>
+        </p>
+        {state === "error" ? (
+          <button type="button" className="quick-filter-chip audio-retry-button" onClick={retryPlayback}>
+            ลองเล่นใหม่
+          </button>
+        ) : null}
+        {sleepMinutes > 0 && sleepRemainingSec > 0 ? (
+          <div className="audio-sleep-meta" aria-live="polite">
+            <span className="audio-sleep-remaining">เหลือเวลาปิดอัตโนมัติ {formatTime(sleepRemainingSec)}</span>
+            <button
+              type="button"
+              className="quick-filter-chip audio-sleep-cancel"
+              onClick={() => setSleepMinutes(0)}
+            >
+              ยกเลิกตั้งเวลา
+            </button>
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }

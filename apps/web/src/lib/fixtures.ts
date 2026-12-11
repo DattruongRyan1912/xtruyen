@@ -1,6 +1,6 @@
 import type { ChapterDetail, HomePayload, StoryDetail, StoryPage } from "@/lib/types";
 
-const author = { id: "author-synthetic", name: "Tác giả Synthetic", slug: "tac-gia-synthetic" };
+const author = { id: "author-sample", name: "นักเขียนรับเชิญ", slug: "tac-gia-synthetic" };
 const now = "2026-08-23T00:00:00.000Z";
 
 const chapter = (number: number, title: string) => ({
@@ -15,23 +15,27 @@ const chapter = (number: number, title: string) => ({
 export const fallbackStory: StoryDetail = {
   id: "story-duong-vao-mong-huyen",
   slug: "duong-vao-mong-huyen",
-  title: "Đường Vào Mộng Huyễn",
-  description: "Một hành trình synthetic qua những tầng mộng tưởng và lựa chọn khó khăn.",
+  title: "เส้นทางสู่แดนฝัน",
+  description: "เรื่องราวการเดินทางข้ามห้วงแห่งความฝันและการตัดสินใจครั้งสำคัญของผู้กล้า",
   author,
   status: "ongoing",
   hasAudio: true,
   totalChapters: 3,
-  latestChapter: chapter(3, "Đường về phía bình minh"),
+  latestChapter: chapter(3, "ถนนสู่ยามรุ่งอรุณ"),
   publishedAt: now,
   updatedAt: now,
   rating: 4.8,
   views: 18240,
   genres: [
-    { id: "genre-1", name: "Tiên Hiệp", slug: "tien-hiep" },
-    { id: "genre-2", name: "Huyền Huyễn", slug: "huyen-huyen" },
+    { id: "genre-1", name: "กำลังภายใน", slug: "tien-hiep" },
+    { id: "genre-2", name: "แฟนตาซี", slug: "huyen-huyen" },
   ],
-  tags: [{ id: "tag-audio", name: "Audio", slug: "audio" }],
-  chapters: [chapter(1, "Cánh cửa đầu tiên"), chapter(2, "Thành phố không ngủ"), chapter(3, "Đường về phía bình minh")],
+  tags: [{ id: "tag-audio", name: "นิยายเสียง", slug: "audio" }],
+  chapters: [
+    chapter(1, "ประตูบานแรก"),
+    chapter(2, "มหานครไร้หลับใหล"),
+    chapter(3, "ถนนสู่ยามรุ่งอรุณ"),
+  ],
 };
 
 export const fallbackPage: StoryPage = {
@@ -54,7 +58,7 @@ export function fallbackChapter(chapterSlug: string): ChapterDetail | null {
     chapter: {
       ...selected,
       storySlug: fallbackStory.slug,
-      content: `Đây là nội dung synthetic của ${selected.title}. Nội dung chỉ phục vụ kiểm thử luồng đọc, điều hướng và trạng thái giao diện.`,
+      content: `เนื้อหาตัวอย่างสำหรับ${selected.title} เพื่อแสดงผลการอ่าน การนำทางระหว่างตอน และการปรับแต่งหน้าจอบน NovellaThai`,
     },
     previous: index > 0 ? fallbackStory.chapters[index - 1] : undefined,
     next: index + 1 < fallbackStory.chapters.length ? fallbackStory.chapters[index + 1] : undefined,

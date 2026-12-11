@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,10 +17,54 @@ import (
 	"github.com/DattruongRyan1912/xtruyen/apps/api/internal/service"
 )
 
+type runtimeConfig struct {
+	Addr         string
+	AppEnv       string
+	CORSOrigin   string
+	CookieDomain string
+}
+
+func loadRuntimeConfig(lookup func(string) (string, bool)) (runtimeConfig, error) {
+	getOr := func(key, fallback string) string {
+		if val, ok := lookup(key); ok && val != "" {
+			return val
+		}
+		return fallback
+	}
+	appEnv := getOr("APP_ENV", "development")
+	defaultCORS := "http://localhost:3000"
+	if appEnv == "production" {
+		defaultCORS = ""
+	}
+	corsOrigin := defaultCORS
+	if rawCORS, ok := lookup("CORS_ORIGIN"); ok {
+		corsOrigin = rawCORS
+	}
+	if _, err := httpapi.ParseOriginPolicy(corsOrigin); err != nil {
+		return runtimeConfig{}, fmt.Errorf("invalid CORS_ORIGIN: %w", err)
+	}
+	rawCookieDomain, _ := lookup("COOKIE_DOMAIN")
+	cookieDomain, err := httpapi.ValidateCookieDomain(rawCookieDomain)
+	if err != nil {
+		return runtimeConfig{}, fmt.Errorf("invalid COOKIE_DOMAIN: %w", err)
+	}
+	return runtimeConfig{
+		Addr:         getOr("HTTP_ADDR", ":8080"),
+		AppEnv:       appEnv,
+		CORSOrigin:   corsOrigin,
+		CookieDomain: cookieDomain,
+	}, nil
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	addr := envOr("HTTP_ADDR", ":8080")
-	corsOrigin := envOr("CORS_ORIGIN", "http://localhost:3000")
+	cfg, err := loadRuntimeConfig(os.LookupEnv)
+	if err != nil {
+		logger.Error("invalid server configuration", "error", err)
+		os.Exit(1)
+	}
+	addr := cfg.Addr
+	corsOrigin := cfg.CORSOrigin
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -95,9 +140,10 @@ func main() {
 	}
 	server := &http.Server{
 		Addr: addr,
-		Handler: httpapi.NewFullHandlerWithOptions(catalog, accounts, adminStore, limiter, corsOrigin, envOr("APP_ENV", "development"), httpapi.HandlerOptions{
+		Handler: httpapi.NewFullHandlerWithOptions(catalog, accounts, adminStore, limiter, corsOrigin, cfg.AppEnv, httpapi.HandlerOptions{
 			CacheInvalidator: cacheInvalidator,
 			ReadyCheck:       readyCheck,
+			CookieDomain:     cfg.CookieDomain,
 			OnCacheError: func(err error) {
 				logger.Warn("catalog cache invalidation failed; TTL fallback remains active", "error", err)
 			},
@@ -117,7 +163,7 @@ func main() {
 		}
 	}()
 
-	logger.Info("xtruyen api listening", "addr", addr, "environment", envOr("APP_ENV", "development"), "storage", envOr("XTRUYEN_STORAGE", "postgres"))
+	logger.Info("xtruyen api listening", "addr", addr, "environment", cfg.AppEnv, "storage", envOr("XTRUYEN_STORAGE", "postgres"))
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.Error("api stopped", "error", err)
 		os.Exit(1)

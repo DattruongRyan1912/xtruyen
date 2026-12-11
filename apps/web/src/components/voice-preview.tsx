@@ -1,15 +1,18 @@
 "use client";
 
 import { audioSampleUrl, ttsSamples } from "@/lib/api";
+import { TH_COPY } from "@/lib/copy.th";
 
 export function VoicePreview() {
   return (
     <section className="voice-preview" aria-labelledby="voice-preview-heading">
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Giọng neural</p>
-          <h2 id="voice-preview-heading">Nghe thử Việt, Thái, Trung</h2>
-          <p className="muted">Microsoft Edge neural. File được lưu sau lần render đầu, nghe lại không gọi TTS.</p>
+          <p className="eyebrow">เสียงบรรยาย Neural</p>
+          <h2 id="voice-preview-heading">ทดลองฟังเสียงบรรยาย ไทย เวียดนาม และจีน</h2>
+          <p className="muted">
+            เสียงบรรยาย Microsoft Edge Neural บันทึกไฟล์หลังสร้างครั้งแรก ฟังซ้ำได้ทันทีโดยไม่หน่วง
+          </p>
         </div>
       </div>
       <div className="voice-preview-list">
@@ -17,7 +20,7 @@ export function VoicePreview() {
           <figure className="voice-preview-item" key={sample.id}>
             <figcaption>{sample.label}</figcaption>
             <audio controls preload="none" src={audioSampleUrl(sample.id)}>
-              Trình duyệt không hỗ trợ audio.
+              {TH_COPY.audio.unsupported}
             </audio>
           </figure>
         ))}
