@@ -93,4 +93,23 @@ type AdminStore interface {
 	GetAdminAudioTrack(context.Context, string, string) (domain.AdminAudioTrack, bool, error)
 	UpsertChapterAudio(context.Context, string, string, domain.AdminChapterAudioUpsertInput) (domain.AdminAudioTrack, error)
 	DeleteChapterAudio(context.Context, string, string, *int64) error
+
+	// Wave 3 Users, Feedback, Audit Logs, Analytics & Operations
+	ListAdminUsers(context.Context, domain.AdminUserFilter) (domain.AdminUserList, error)
+	GetAdminUserDetail(context.Context, int64) (domain.AdminUserDetail, bool, error)
+	UpdateAdminUserRole(context.Context, int64, string, string, domain.User) (domain.AdminUserItem, error)
+	BanAdminUser(context.Context, int64, string, domain.User) (domain.AdminBanUserResult, error)
+	UnbanAdminUser(context.Context, int64, string, domain.User) (domain.AdminUserItem, error)
+	RevokeAdminUserSessions(context.Context, int64, string, domain.User) (int, error)
+
+	ListAdminFeedback(context.Context, domain.AdminFeedbackFilter) (domain.AdminFeedbackList, error)
+	GetAdminFeedback(context.Context, int64) (domain.AdminFeedbackItem, bool, error)
+	UpdateAdminFeedback(context.Context, int64, domain.AdminFeedbackUpdateInput, domain.User) (domain.AdminFeedbackItem, error)
+
+	ListAdminAuditLogs(context.Context, domain.AdminAuditLogFilter) (domain.AdminAuditLogList, error)
+	RecordAdminAuditLog(context.Context, *int64, string, string, string, string, map[string]any) error
+
+	RecordStoryView(context.Context, string, string) error
+	GetAdminAnalyticsOverview(context.Context, int) (domain.AdminAnalyticsOverview, error)
+	GetAdminSEOOps(context.Context) (domain.AdminSEOOpsSnapshot, error)
 }

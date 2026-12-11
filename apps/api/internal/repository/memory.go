@@ -16,6 +16,7 @@ type Repository struct {
 	mu                sync.RWMutex
 	stories           map[string]domain.Story
 	users             map[int64]domain.User
+	userMeta          map[int64]memoryUserMeta
 	byEmail           map[string]int64
 	sessions          map[string]memorySession
 	resets            map[string]memoryReset
@@ -24,6 +25,9 @@ type Repository struct {
 	ratings           map[string]int
 	comments          []domain.Comment
 	feedback          []domain.Feedback
+	feedbackMeta      map[int64]memoryFeedbackMeta
+	auditLogs         []domain.AdminAuditLogItem
+	dailyViews        map[string]*memoryDailyView
 	preferences       map[int64]domain.Preferences
 	notifications     map[int64][]domain.Notification
 	hidden            map[string]bool
@@ -37,6 +41,44 @@ type Repository struct {
 	nextID            int64
 	nextTaxID         int64
 	nextMediaID       int64
+	nextSessionID     int64
+	nextAuditID       int64
+}
+
+type memoryUserMeta struct {
+	lastActiveAt *time.Time
+	bannedAt     *time.Time
+	bannedBy     *int64
+	banReason    string
+}
+
+type memoryFeedbackMeta struct {
+	userID         *int64
+	email          string
+	targetType     string
+	storyID        *int64
+	storySlug      string
+	storyTitle     string
+	chapterID      *int64
+	chapterSlug    string
+	audioTrackID   *int64
+	reportType     string
+	priority       string
+	assignedTo     *int64
+	resolvedBy     *int64
+	resolutionNote string
+	updatedAt      time.Time
+	resolvedAt     *time.Time
+	closedAt       *time.Time
+	version        int
+}
+
+type memoryDailyView struct {
+	date              string
+	storySlug         string
+	chapterSlug       string
+	viewCount         int64
+	uniqueReaderCount int64
 }
 
 type memoryTaxonomyRecord struct {
@@ -60,8 +102,14 @@ type memoryAudioMeta struct {
 }
 
 type memorySession struct {
-	userID    int64
-	expiresAt time.Time
+	id         int64
+	userID     int64
+	expiresAt  time.Time
+	createdAt  time.Time
+	lastUsedAt *time.Time
+	revokedAt  *time.Time
+	ipAddress  string
+	userAgent  string
 }
 
 type memoryReset struct {
@@ -134,12 +182,15 @@ func NewMemory() *Repository {
 	repo := &Repository{
 		stories:           bySlug,
 		users:             map[int64]domain.User{},
+		userMeta:          map[int64]memoryUserMeta{},
 		byEmail:           map[string]int64{},
 		sessions:          map[string]memorySession{},
 		resets:            map[string]memoryReset{},
 		progress:          map[string]domain.Progress{},
 		bookmarks:         map[string]bool{},
 		ratings:           map[string]int{},
+		feedbackMeta:      map[int64]memoryFeedbackMeta{},
+		dailyViews:        map[string]*memoryDailyView{},
 		hidden:            map[string]bool{},
 		chapterVisibility: map[string]string{},
 		chapterSchedules:  map[string]*time.Time{},
@@ -153,6 +204,8 @@ func NewMemory() *Repository {
 		nextID:            1,
 		nextTaxID:         1,
 		nextMediaID:       1,
+		nextSessionID:     1,
+		nextAuditID:       1,
 	}
 	repo.seedTaxonomiesLocked()
 	return repo
@@ -330,19 +383,35 @@ func (r *Repository) UpdatePassword(_ context.Context, userID int64, passwordHas
 func (r *Repository) CreateSession(_ context.Context, userID int64, tokenHash string, expiresAt time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.sessions[tokenHash] = memorySession{userID: userID, expiresAt: expiresAt}
+	id := r.nextSessionID
+	r.nextSessionID++
+	r.sessions[tokenHash] = memorySession{
+		id:        id,
+		userID:    userID,
+		expiresAt: expiresAt,
+		createdAt: time.Now().UTC(),
+	}
 	return nil
 }
 
 func (r *Repository) FindUserBySession(_ context.Context, tokenHash string) (domain.User, bool, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	session, ok := r.sessions[tokenHash]
-	if !ok || time.Now().After(session.expiresAt) {
+	if !ok || session.revokedAt != nil || time.Now().After(session.expiresAt) {
 		return domain.User{}, false, nil
 	}
 	user, ok := r.users[session.userID]
-	return user, ok && user.Status == "active", nil
+	if !ok || user.Status != "active" {
+		return domain.User{}, false, nil
+	}
+	now := time.Now().UTC()
+	session.lastUsedAt = &now
+	r.sessions[tokenHash] = session
+	meta := r.userMeta[user.ID]
+	meta.lastActiveAt = &now
+	r.userMeta[user.ID] = meta
+	return user, true, nil
 }
 
 func (r *Repository) DeleteSession(_ context.Context, tokenHash string) error {
@@ -511,12 +580,27 @@ func (r *Repository) ListComments(_ context.Context, storySlug, chapterSlug stri
 	return result, nil
 }
 
-func (r *Repository) CreateFeedback(_ context.Context, _ *int64, _ string, category, body string) (domain.Feedback, error) {
+func (r *Repository) CreateFeedback(_ context.Context, userID *int64, email, category, body string) (domain.Feedback, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	feedback := domain.Feedback{ID: r.nextID, Category: category, Body: body, Status: "open", CreatedAt: time.Now().UTC()}
+	now := time.Now().UTC()
+	feedback := domain.Feedback{ID: r.nextID, Category: category, Body: body, Status: "open", CreatedAt: now}
 	r.nextID++
 	r.feedback = append(r.feedback, feedback)
+	var uidCopy *int64
+	if userID != nil {
+		v := *userID
+		uidCopy = &v
+	}
+	r.feedbackMeta[feedback.ID] = memoryFeedbackMeta{
+		userID:     uidCopy,
+		email:      strings.TrimSpace(email),
+		targetType: "general",
+		reportType: "other",
+		priority:   "normal",
+		updatedAt:  now,
+		version:    1,
+	}
 	return feedback, nil
 }
 

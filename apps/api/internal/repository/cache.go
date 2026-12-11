@@ -34,6 +34,10 @@ func NewStoryCache(ctx context.Context, rawURL string, inner StoryStore, ttl tim
 
 func (c *StoryCache) Close() error { return c.client.Close() }
 
+func (c *StoryCache) Ping(ctx context.Context) error {
+	return c.client.Ping(ctx).Err()
+}
+
 func (c *StoryCache) InvalidateStory(ctx context.Context, slug string) error {
 	return c.client.Del(ctx, "xtruyen:catalog:all", "xtruyen:catalog:story:"+slug).Err()
 }

@@ -80,6 +80,9 @@ func foldVietnameseRune(r rune) rune {
 }
 
 func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request, requestID string, parts []string) {
+	writer.Header().Set("Cache-Control", "no-store")
+	writer.Header().Set("Vary", "Origin, Cookie")
+
 	if h.admin == nil {
 		writeError(writer, requestID, http.StatusServiceUnavailable, "ADMIN_UNAVAILABLE", "Admin operations are unavailable", nil)
 		return
@@ -92,7 +95,11 @@ func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request,
 		handleServiceError(writer, requestID, err)
 		return
 	}
-	if user == nil || (user.Role != "admin" && user.Role != "super_admin" && user.Role != "editor" && user.Role != "moderator") {
+	if user == nil {
+		writeError(writer, requestID, http.StatusUnauthorized, "AUTH_REQUIRED", "Authentication is required", nil)
+		return
+	}
+	if user.Role != "admin" && user.Role != "super_admin" && user.Role != "editor" && user.Role != "moderator" {
 		writeError(writer, requestID, http.StatusForbidden, "FORBIDDEN", "Insufficient permissions", nil)
 		return
 	}
@@ -149,9 +156,29 @@ func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request,
 				writeError(writer, requestID, http.StatusForbidden, "FORBIDDEN", "Only administrators can purge cache", nil)
 				return
 			}
-			h.handleAdminCachePurge(writer, request, requestID)
+			h.handleAdminCachePurge(writer, request, requestID, user)
 			return
 		}
+
+	case "users":
+		h.handleAdminUsersRoutes(writer, request, requestID, parts[1:], user)
+		return
+
+	case "feedback":
+		h.handleAdminFeedbackRoutes(writer, request, requestID, parts[1:], user)
+		return
+
+	case "logs":
+		h.handleAdminLogsRoutes(writer, request, requestID, parts[1:], user)
+		return
+
+	case "analytics":
+		h.handleAdminAnalyticsRoutes(writer, request, requestID, parts[1:], user)
+		return
+
+	case "operations":
+		h.handleAdminOperationsRoutes(writer, request, requestID, parts[1:], user)
+		return
 
 	case "comments":
 		if !canModerate(user.Role) {
@@ -202,9 +229,17 @@ func (h *Handler) handleAdminAuthors(writer http.ResponseWriter, request *http.R
 	writeJSON(writer, http.StatusOK, map[string]any{"data": authors})
 }
 
-func (h *Handler) handleAdminCachePurge(writer http.ResponseWriter, request *http.Request, _ string) {
+func (h *Handler) handleAdminCachePurge(writer http.ResponseWriter, request *http.Request, _ string, user *domain.User) {
+	cacheMode := h.currentCacheMode(request.Context())
 	h.invalidateAll(request.Context())
-	writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]bool{"purged": true}})
+	var actorID *int64
+	actorRole := ""
+	if user != nil {
+		actorID = &user.ID
+		actorRole = user.Role
+	}
+	_ = h.admin.RecordAdminAuditLog(request.Context(), actorID, actorRole, "cache.catalog_purged", "cache", "catalog", map[string]any{"cacheMode": cacheMode})
+	writeJSON(writer, http.StatusOK, map[string]any{"data": map[string]any{"purged": true, "cacheMode": cacheMode}})
 }
 
 func (h *Handler) handleAdminListComments(writer http.ResponseWriter, request *http.Request, requestID string) {
