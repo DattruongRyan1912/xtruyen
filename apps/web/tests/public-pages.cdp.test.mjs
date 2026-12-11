@@ -565,7 +565,7 @@ async function runTests() {
     // Open chapter while logged in to save reading progress, then verify persistence on /history/
     await navigateAndWait(cdp, `${BASE_URL}${storyData.firstChapterHref}`);
     await cdp.evaluate(`window.scrollTo({ top: 120, behavior: 'instant' })`);
-    const targetStorySlug = storyHref.replace(/^\/truyen\/|\/$/g, "");
+    const targetStorySlug = audioTargetHref.replace(/^\/truyen\/|\/$/g, "");
     let progressPersisted = false;
     for (let i = 0; i < 30; i++) {
       progressPersisted = await cdp.evaluate(`fetch('/v1/progress', { credentials: 'include' }).then((r) => r.ok ? r.json() : { data: [] }).then((j) => Array.isArray(j.data) && j.data.some((x) => x.storySlug === ${JSON.stringify(targetStorySlug)}))`).catch(() => false);
@@ -582,9 +582,9 @@ async function runTests() {
     }
     assert.equal(historyLoaded, true, "A07 failed: User A /history must finish loading progress");
     const historyA = await cdp.evaluate(`({
-      hasReadStory: Array.from(document.querySelectorAll('.history-list a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(storyHref.replace(/\/$/, ''))})),
+      hasReadStory: Array.from(document.querySelectorAll('.history-list a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(audioTargetHref.replace(/\/$/, ''))})),
     })`);
-    assert.equal(historyA.hasReadStory, true, `A07 failed: User A /history must persist reading progress for ${storyHref}`);
+    assert.equal(historyA.hasReadStory, true, `A07 failed: User A /history must persist reading progress for ${audioTargetHref}`);
 
     // Cross-user isolation check with User B in a separate clean browser session
     const userB = await launchBrowser();
@@ -622,7 +622,7 @@ async function runTests() {
         await wait(150);
       }
       const historyBHasUserAProgress = await userB.cdp.evaluate(
-        `Array.from(document.querySelectorAll('.history-list a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(storyHref.replace(/\/$/, ''))}))`
+        `Array.from(document.querySelectorAll('.history-list a[href]')).some((a) => (a.getAttribute('href') || '').includes(${JSON.stringify(audioTargetHref.replace(/\/$/, ''))}))`
       );
       assert.equal(historyBHasUserAProgress, false, "A07 failed: User B /history must NOT leak User A reading progress");
     } finally {
