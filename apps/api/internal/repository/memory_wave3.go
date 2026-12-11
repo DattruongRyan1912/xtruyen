@@ -53,7 +53,7 @@ func (r *Repository) buildAdminUserItemLocked(u domain.User, now time.Time) doma
 	}
 }
 
-func (r *Repository) recordAuditLocked(actorID *int64, actorRole, action, resourceType, resourceID string, changes, metadata map[string]any) {
+func (r *Repository) recordAuditLocked(ctx context.Context, actorID *int64, actorRole, action, resourceType, resourceID string, changes, metadata map[string]any) {
 	id := r.nextAuditID
 	r.nextAuditID++
 	var actorCopy *int64
@@ -74,6 +74,7 @@ func (r *Repository) recordAuditLocked(actorID *int64, actorRole, action, resour
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
+	reqMeta := domain.AuditRequestMetaFromContext(ctx)
 	r.auditLogs = append(r.auditLogs, domain.AdminAuditLogItem{
 		ID:           id,
 		ActorUserID:  actorCopy,
@@ -82,6 +83,9 @@ func (r *Repository) recordAuditLocked(actorID *int64, actorRole, action, resour
 		Action:       action,
 		ResourceType: resourceType,
 		ResourceID:   resourceID,
+		IPAddress:    reqMeta.IPAddress,
+		UserAgent:    reqMeta.UserAgent,
+		RequestID:    reqMeta.RequestID,
 		Changes:      changes,
 		Metadata:     metadata,
 		CreatedAt:    time.Now().UTC(),
@@ -170,7 +174,7 @@ func (r *Repository) GetAdminUserDetail(_ context.Context, userID int64) (domain
 	}, true, nil
 }
 
-func (r *Repository) UpdateAdminUserRole(_ context.Context, targetID int64, newRole, reason string, actor domain.User) (domain.AdminUserItem, error) {
+func (r *Repository) UpdateAdminUserRole(ctx context.Context, targetID int64, newRole, reason string, actor domain.User) (domain.AdminUserItem, error) {
 	if !isValidUserRole(newRole) {
 		return domain.AdminUserItem{}, fmt.Errorf("%w: invalid role", domain.ErrInvalidInput)
 	}
@@ -190,14 +194,14 @@ func (r *Repository) UpdateAdminUserRole(_ context.Context, targetID int64, newR
 	target.Role = newRole
 	r.users[targetID] = target
 	actorID := actor.ID
-	r.recordAuditLocked(&actorID, actor.Role, "user.role_updated", "user", strconv.FormatInt(targetID, 10),
+	r.recordAuditLocked(ctx, &actorID, actor.Role, "user.role_updated", "user", strconv.FormatInt(targetID, 10),
 		map[string]any{"role": map[string]any{"from": oldRole, "to": newRole}},
 		map[string]any{"reason": strings.TrimSpace(reason)},
 	)
 	return r.buildAdminUserItemLocked(target, time.Now().UTC()), nil
 }
 
-func (r *Repository) BanAdminUser(_ context.Context, targetID int64, reason string, actor domain.User) (domain.AdminBanUserResult, error) {
+func (r *Repository) BanAdminUser(ctx context.Context, targetID int64, reason string, actor domain.User) (domain.AdminBanUserResult, error) {
 	if targetID == actor.ID {
 		return domain.AdminBanUserResult{}, domain.ErrSelfActionForbidden
 	}
@@ -233,7 +237,7 @@ func (r *Repository) BanAdminUser(_ context.Context, targetID int64, reason stri
 			revoked++
 		}
 	}
-	r.recordAuditLocked(&actorID, actor.Role, "user.banned", "user", strconv.FormatInt(targetID, 10),
+	r.recordAuditLocked(ctx, &actorID, actor.Role, "user.banned", "user", strconv.FormatInt(targetID, 10),
 		map[string]any{"status": map[string]any{"from": oldStatus, "to": "banned"}},
 		map[string]any{"reason": reason, "revokedSessions": revoked},
 	)
@@ -243,7 +247,7 @@ func (r *Repository) BanAdminUser(_ context.Context, targetID int64, reason stri
 	}, nil
 }
 
-func (r *Repository) UnbanAdminUser(_ context.Context, targetID int64, reason string, actor domain.User) (domain.AdminUserItem, error) {
+func (r *Repository) UnbanAdminUser(ctx context.Context, targetID int64, reason string, actor domain.User) (domain.AdminUserItem, error) {
 	if targetID == actor.ID {
 		return domain.AdminUserItem{}, domain.ErrSelfActionForbidden
 	}
@@ -266,14 +270,14 @@ func (r *Repository) UnbanAdminUser(_ context.Context, targetID int64, reason st
 	r.userMeta[targetID] = meta
 
 	actorID := actor.ID
-	r.recordAuditLocked(&actorID, actor.Role, "user.unbanned", "user", strconv.FormatInt(targetID, 10),
+	r.recordAuditLocked(ctx, &actorID, actor.Role, "user.unbanned", "user", strconv.FormatInt(targetID, 10),
 		map[string]any{"status": map[string]any{"from": oldStatus, "to": "active"}},
 		map[string]any{"reason": strings.TrimSpace(reason)},
 	)
 	return r.buildAdminUserItemLocked(target, time.Now().UTC()), nil
 }
 
-func (r *Repository) RevokeAdminUserSessions(_ context.Context, targetID int64, reason string, actor domain.User) (int, error) {
+func (r *Repository) RevokeAdminUserSessions(ctx context.Context, targetID int64, reason string, actor domain.User) (int, error) {
 	if targetID == actor.ID {
 		return 0, domain.ErrSelfActionForbidden
 	}
@@ -296,7 +300,7 @@ func (r *Repository) RevokeAdminUserSessions(_ context.Context, targetID int64, 
 		}
 	}
 	actorID := actor.ID
-	r.recordAuditLocked(&actorID, actor.Role, "user.sessions_revoked", "user", strconv.FormatInt(targetID, 10),
+	r.recordAuditLocked(ctx, &actorID, actor.Role, "user.sessions_revoked", "user", strconv.FormatInt(targetID, 10),
 		nil,
 		map[string]any{"reason": strings.TrimSpace(reason), "revokedCount": revoked},
 	)
@@ -426,7 +430,7 @@ func (r *Repository) GetAdminFeedback(_ context.Context, id int64) (domain.Admin
 	return domain.AdminFeedbackItem{}, false, nil
 }
 
-func (r *Repository) UpdateAdminFeedback(_ context.Context, id int64, input domain.AdminFeedbackUpdateInput, actor domain.User) (domain.AdminFeedbackItem, error) {
+func (r *Repository) UpdateAdminFeedback(ctx context.Context, id int64, input domain.AdminFeedbackUpdateInput, actor domain.User) (domain.AdminFeedbackItem, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	idx := -1
@@ -507,7 +511,7 @@ func (r *Repository) UpdateAdminFeedback(_ context.Context, id int64, input doma
 	r.feedbackMeta[id] = meta
 
 	actorID := actor.ID
-	r.recordAuditLocked(&actorID, actor.Role, "feedback.updated", "feedback", strconv.FormatInt(id, 10), changes, nil)
+	r.recordAuditLocked(ctx, &actorID, actor.Role, "feedback.updated", "feedback", strconv.FormatInt(id, 10), changes, nil)
 	return r.buildAdminFeedbackItemLocked(fb), nil
 }
 
@@ -575,10 +579,10 @@ func (r *Repository) ListAdminAuditLogs(_ context.Context, filter domain.AdminAu
 	}, nil
 }
 
-func (r *Repository) RecordAdminAuditLog(_ context.Context, actorID *int64, actorRole, action, resourceType, resourceID string, metadata map[string]any) error {
+func (r *Repository) RecordAdminAuditLog(ctx context.Context, actorID *int64, actorRole, action, resourceType, resourceID string, metadata map[string]any) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.recordAuditLocked(actorID, actorRole, action, resourceType, resourceID, nil, metadata)
+	r.recordAuditLocked(ctx, actorID, actorRole, action, resourceType, resourceID, nil, metadata)
 	return nil
 }
 
@@ -675,14 +679,32 @@ func (r *Repository) GetAdminAnalyticsOverview(_ context.Context, days int) (dom
 		if totalV == 0 && s.Views > 0 {
 			totalV = int64(s.Views)
 		}
+		var activeChapters int64
+		for _, ch := range s.Chapters {
+			if ch.DeletedAt == nil {
+				activeChapters++
+			}
+		}
+		if activeChapters == 0 && s.ChapterCount > 0 {
+			activeChapters = int64(s.ChapterCount)
+		}
+		ratingAvg := s.RatingAverage
+		if ratingAvg == 0 && s.Rating > 0 {
+			ratingAvg = s.Rating
+		}
 		topStories = append(topStories, domain.AdminTopStoryStat{
-			ID:          s.ID,
-			Slug:        s.Slug,
-			Title:       s.Title,
-			Status:      s.Status,
-			Visibility:  vis,
-			PeriodViews: periodByStory[s.Slug],
-			TotalViews:  totalV,
+			ID:            s.ID,
+			Slug:          s.Slug,
+			Title:         s.Title,
+			Author:        s.Author.Name,
+			Status:        s.Status,
+			Visibility:    vis,
+			PeriodViews:   periodByStory[s.Slug],
+			TotalViews:    totalV,
+			ViewCount:     totalV,
+			TotalChapters: activeChapters,
+			RatingAverage: ratingAvg,
+			HasAudio:      s.HasAudio,
 		})
 		for _, ch := range s.Chapters {
 			if ch.DeletedAt != nil {
@@ -766,6 +788,7 @@ func (r *Repository) GetAdminAnalyticsOverview(_ context.Context, days int) (dom
 			Scheduler: domain.AdminSchedulerHealth{
 				Status:            schedStatus,
 				DueChapters:       dueChapters,
+				ScheduledDueCount: dueChapters,
 				ScheduledChapters: scheduledChapters,
 			},
 		},
@@ -823,7 +846,7 @@ func (r *Repository) GetAdminSEOOps(_ context.Context) (domain.AdminSEOOpsSnapsh
 		}
 	}
 
-	staticRoutes := []string{"/", "/stories", "/search", "/rankings"}
+	staticRoutes := []string{"/", "/truyen/", "/audio/", "/feedback/"}
 	disallowedRoutes := []string{"/account/", "/admin/", "/history", "/v1/", "/api/"}
 	return domain.AdminSEOOpsSnapshot{
 		PublicStories:        publicStories,
@@ -869,7 +892,7 @@ func canActorAssignRole(actorRole, newRole string) bool {
 
 func isValidFeedbackStatus(status string) bool {
 	switch status {
-	case "new", "triaged", "in_progress", "fixed", "closed":
+	case "new", "triaged", "in_progress", "fixed", "closed", "spam":
 		return true
 	default:
 		return false

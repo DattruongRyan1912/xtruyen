@@ -346,10 +346,13 @@ export type AnalyticsTopStory = {
   slug: string;
   title: string;
   author?: string;
+  periodViews?: number;
+  totalViews?: number;
   viewCount?: number;
   views?: number;
   totalChapters?: number;
   ratingAverage?: number;
+  hasAudio?: boolean;
   status?: string;
   visibility?: string;
 };
@@ -377,6 +380,13 @@ export type ServiceHealthCheck = {
   mode?: string;
   details?: string;
   scheduledDueCount?: number;
+  dueChapters?: number;
+  scheduledChapters?: number;
+  totalConns?: number;
+  idleConns?: number;
+  acquiredConns?: number;
+  maxConns?: number;
+  error?: string;
 };
 
 export type StorageHealthBucket = {

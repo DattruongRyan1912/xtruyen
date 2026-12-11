@@ -35,6 +35,7 @@ function getHealthLabel(status?: string): string {
 }
 
 function renderServiceHealthCard(name: string, check: ServiceHealthCheck) {
+  const dueCount = check.scheduledDueCount ?? check.dueChapters;
   return (
     <article className="health-card" aria-label={`Trạng thái ${name}`}>
       <div className="health-card-header">
@@ -52,12 +53,21 @@ function renderServiceHealthCard(name: string, check: ServiceHealthCheck) {
             Chế độ: {STUDIO_COPY.cacheModeLabels[check.mode] ?? check.mode}
           </div>
         ) : null}
-        {typeof check.scheduledDueCount === "number" ? (
-          <div>Chương đến hạn: {check.scheduledDueCount.toLocaleString("vi-VN")}</div>
+        {typeof check.maxConns === "number" && check.maxConns > 0 ? (
+          <div>
+            Pool kết nối: {check.acquiredConns ?? 0}/{check.maxConns} đang dùng (rỗi{" "}
+            {check.idleConns ?? 0})
+          </div>
         ) : null}
-        {check.message || check.details ? (
+        {typeof dueCount === "number" ? (
+          <div>Chương đến hạn: {dueCount.toLocaleString("vi-VN")}</div>
+        ) : null}
+        {typeof check.scheduledChapters === "number" ? (
+          <div>Chương đang hẹn giờ: {check.scheduledChapters.toLocaleString("vi-VN")}</div>
+        ) : null}
+        {check.message || check.details || check.error ? (
           <div style={{ color: "var(--muted)", marginTop: "0.2rem" }}>
-            {check.message || check.details}
+            {check.message || check.details || check.error}
           </div>
         ) : null}
       </div>
@@ -313,7 +323,8 @@ export default function AdminAnalyticsPage() {
                   </thead>
                   <tbody>
                     {overview.topStories.map((story, idx) => {
-                      const views = story.viewCount ?? story.views ?? 0;
+                      const views =
+                        story.viewCount ?? story.totalViews ?? story.views ?? 0;
                       return (
                         <tr key={story.slug || idx}>
                           <td className="tabular-nums" style={{ fontWeight: 700 }}>

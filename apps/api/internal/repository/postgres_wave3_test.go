@@ -174,25 +174,31 @@ func TestWave3_Postgres_Migration0006_Sessions_Views_Audit_Feedback(t *testing.T
 		t.Fatalf("UpdateAdminFeedback triaged: err=%v item=%+v", err, fbTriaged)
 	}
 
-	// 5. Audit logs + redaction + SEO ops
-	if err := pg.RecordAdminAuditLog(ctx, &adminUser.ID, adminUser.Role, "wave3.pg_redact", "user", fmt.Sprintf("%d", targetUser.ID), map[string]any{
+	// 5. Audit logs + redaction + request metadata + SEO ops
+	auditCtx := domain.WithAuditRequestMeta(ctx, domain.AuditRequestMeta{
+		RequestID: "req-pg-wave3-audit",
+		IPAddress: "127.0.0.1:54321",
+		UserAgent: "Wave3PostgresTest/1.0",
+	})
+	if err := pg.RecordAdminAuditLog(auditCtx, &adminUser.ID, adminUser.Role, "wave3.pg_redact", "user", fmt.Sprintf("%d", targetUser.ID), map[string]any{
 		"secretToken": "pg-secret-123",
+		"digestHash":  "pg-hash-456",
 		"safeNote":    "ok",
 	}); err != nil {
 		t.Fatalf("RecordAdminAuditLog: %v", err)
 	}
 	logs, err := pg.ListAdminAuditLogs(ctx, domain.AdminAuditLogFilter{Action: "wave3.pg_redact", Page: 1, Limit: 10})
-	if err != nil || logs.Total != 1 || logs.Items[0].Metadata["secretToken"] != "[REDACTED]" || logs.Items[0].Metadata["safeNote"] != "ok" {
-		t.Fatalf("ListAdminAuditLogs redaction: err=%v logs=%+v", err, logs)
+	if err != nil || logs.Total != 1 || logs.Items[0].Metadata["secretToken"] != "[REDACTED]" || logs.Items[0].Metadata["digestHash"] != "[REDACTED]" || logs.Items[0].Metadata["safeNote"] != "ok" || logs.Items[0].RequestID != "req-pg-wave3-audit" || logs.Items[0].IPAddress != "127.0.0.1" || logs.Items[0].UserAgent != "Wave3PostgresTest/1.0" {
+		t.Fatalf("ListAdminAuditLogs redaction/meta: err=%v logs=%+v", err, logs)
 	}
 
 	seo, err := pg.GetAdminSEOOps(ctx)
-	if err != nil || seo.PublicStories < 1 || seo.PublicChapters < 1 {
+	if err != nil || seo.PublicStories < 1 || seo.PublicChapters < 1 || len(seo.StaticRoutes) != 4 || seo.StaticRoutes[1] != "/truyen/" {
 		t.Fatalf("GetAdminSEOOps: err=%v seo=%+v", err, seo)
 	}
 
 	analytics, err := pg.GetAdminAnalyticsOverview(ctx, 14)
-	if err != nil || len(analytics.DailyViews) == 0 {
+	if err != nil || len(analytics.DailyViews) == 0 || len(analytics.TopStories) == 0 || analytics.TopStories[0].TotalChapters < 1 || analytics.TopStories[0].Author == "" {
 		t.Fatalf("GetAdminAnalyticsOverview: err=%v analytics=%+v", err, analytics)
 	}
 

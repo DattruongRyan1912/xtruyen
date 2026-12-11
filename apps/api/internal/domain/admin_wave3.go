@@ -1,10 +1,54 @@
 package domain
 
 import (
+	"context"
 	"errors"
+	"net"
 	"strings"
 	"time"
 )
+
+type auditRequestMetaKey struct{}
+
+type AuditRequestMeta struct {
+	RequestID string
+	IPAddress string
+	UserAgent string
+}
+
+func NormalizeAuditIP(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(trimmed); err == nil {
+		trimmed = host
+	}
+	parsed := net.ParseIP(trimmed)
+	if parsed == nil {
+		return ""
+	}
+	return parsed.String()
+}
+
+func WithAuditRequestMeta(ctx context.Context, meta AuditRequestMeta) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	meta.RequestID = strings.TrimSpace(meta.RequestID)
+	meta.IPAddress = NormalizeAuditIP(meta.IPAddress)
+	meta.UserAgent = strings.TrimSpace(meta.UserAgent)
+	return context.WithValue(ctx, auditRequestMetaKey{}, meta)
+}
+
+func AuditRequestMetaFromContext(ctx context.Context) AuditRequestMeta {
+	if ctx == nil {
+		return AuditRequestMeta{}
+	}
+	meta, _ := ctx.Value(auditRequestMetaKey{}).(AuditRequestMeta)
+	meta.IPAddress = NormalizeAuditIP(meta.IPAddress)
+	return meta
+}
 
 var (
 	ErrSelfActionForbidden       = errors.New("self action is forbidden")
@@ -160,13 +204,18 @@ type AdminDailyViewPoint struct {
 }
 
 type AdminTopStoryStat struct {
-	ID          string `json:"id"`
-	Slug        string `json:"slug"`
-	Title       string `json:"title"`
-	Status      string `json:"status"`
-	Visibility  string `json:"visibility"`
-	PeriodViews int64  `json:"periodViews"`
-	TotalViews  int64  `json:"totalViews"`
+	ID            string  `json:"id"`
+	Slug          string  `json:"slug"`
+	Title         string  `json:"title"`
+	Author        string  `json:"author"`
+	Status        string  `json:"status"`
+	Visibility    string  `json:"visibility"`
+	PeriodViews   int64   `json:"periodViews"`
+	TotalViews    int64   `json:"totalViews"`
+	ViewCount     int64   `json:"viewCount"`
+	TotalChapters int64   `json:"totalChapters"`
+	RatingAverage float64 `json:"ratingAverage"`
+	HasAudio      bool    `json:"hasAudio"`
 }
 
 type AdminGenreBreakdownItem struct {
@@ -206,6 +255,7 @@ type AdminRedisHealth struct {
 type AdminSchedulerHealth struct {
 	Status            string `json:"status"`
 	DueChapters       int64  `json:"dueChapters"`
+	ScheduledDueCount int64  `json:"scheduledDueCount"`
 	ScheduledChapters int64  `json:"scheduledChapters"`
 }
 
@@ -275,6 +325,7 @@ func IsSensitiveAuditKey(key string) bool {
 		"authorization",
 		"cookie",
 		"credential",
+		"hash",
 	} {
 		if strings.Contains(lower, marker) {
 			return true

@@ -631,7 +631,7 @@
     },
     "schemas": {
       "UserRole": { "type": "string", "enum": ["reader", "editor", "moderator", "admin", "super_admin"] },
-      "FeedbackStatus": { "type": "string", "enum": ["new", "in_progress", "fixed", "closed", "spam"] },
+      "FeedbackStatus": { "type": "string", "enum": ["new", "triaged", "in_progress", "fixed", "closed", "spam"] },
       "FeedbackPriority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] },
       "AdminTaxonomyInput": {
         "type": "object",

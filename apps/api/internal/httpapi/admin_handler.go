@@ -109,6 +109,12 @@ func (h *Handler) handleAdmin(writer http.ResponseWriter, request *http.Request,
 		return
 	}
 
+	request = request.WithContext(domain.WithAuditRequestMeta(request.Context(), domain.AuditRequestMeta{
+		RequestID: requestID,
+		IPAddress: clientAddress(request),
+		UserAgent: request.UserAgent(),
+	}))
+
 	switch parts[0] {
 	case "stats":
 		if len(parts) == 1 && request.Method == http.MethodGet {

@@ -10,7 +10,7 @@ export type DailyViewInput = {
 };
 
 const SENSITIVE_KEY_PATTERN =
-  /(password|passphrase|token|secret|api_?key|private_?key|authorization|cookie|credential)/i;
+  /(password|passphrase|token|secret|api_?key|private_?key|authorization|cookie|credential|hash)/i;
 
 /**
  * Validate ban reason: trimmed non-empty string up to 500 characters.

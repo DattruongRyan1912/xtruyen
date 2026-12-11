@@ -412,6 +412,12 @@ func TestWave3_Feedback_Queue_LegacyMapping_And_ResolutionNote(t *testing.T) {
 	if fixed.Data.Status != "fixed" || fixed.Data.AssignedTo != nil || fixed.Data.ResolvedAt == nil || fixed.Data.ResolvedBy == nil || *fixed.Data.ResolvedBy != userIDs["moderator"] || fixed.Data.Version != 3 {
 		t.Fatalf("unexpected fixed feedback: %+v", fixed.Data)
 	}
+
+	// Mark resolved feedback as spam -> 200 (matches UI & DB contract)
+	spamRes := request(t, handler, http.MethodPatch, fmt.Sprintf("/v1/admin/feedback/%d", fbResolved.ID), bytes.NewBufferString(`{"status":"spam"}`), roleCookies["moderator"])
+	if spamRes.Code != http.StatusOK || !strings.Contains(spamRes.Body.String(), `"status":"spam"`) {
+		t.Fatalf("spam feedback = %d %s", spamRes.Code, spamRes.Body.String())
+	}
 }
 
 func TestWave3_AuditLogs_Filter_Pagination_And_Redaction(t *testing.T) {
@@ -426,6 +432,7 @@ func TestWave3_AuditLogs_Filter_Pagination_And_Redaction(t *testing.T) {
 	adminID := userIDs["admin"]
 	if err := store.RecordAdminAuditLog(context.Background(), &adminID, "admin", "security.secret_test", "user", "1", map[string]any{
 		"passwordHash": "raw-bcrypt-hash",
+		"digestHash":   "raw-digest-xyz",
 		"accessToken":  "raw-token-123",
 		"api_key":      "key-xyz",
 		"reason":       "visible-reason",
@@ -452,7 +459,7 @@ func TestWave3_AuditLogs_Filter_Pagination_And_Redaction(t *testing.T) {
 		t.Fatalf("get logs = %d %s", logsRes.Code, logsRes.Body.String())
 	}
 	bodyStr := logsRes.Body.String()
-	for _, leaked := range []string{"raw-bcrypt-hash", "raw-token-123", "key-xyz", "Bearer abc", "sess=123", "shh"} {
+	for _, leaked := range []string{"raw-bcrypt-hash", "raw-digest-xyz", "raw-token-123", "key-xyz", "Bearer abc", "sess=123", "shh"} {
 		if strings.Contains(bodyStr, leaked) {
 			t.Fatalf("secret %q leaked in audit logs response: %s", leaked, bodyStr)
 		}
@@ -553,10 +560,22 @@ func TestWave3_Analytics_ViewRecording_Health_And_SEO_Ops(t *testing.T) {
 	if seoOut.Data.EstimatedSitemapUrls != wantSitemap || seoOut.Data.CacheMode != "redis" {
 		t.Fatalf("unexpected seo ops snapshot: %+v (wantSitemap=%d)", seoOut.Data, wantSitemap)
 	}
+	wantStatic := []string{"/", "/truyen/", "/audio/", "/feedback/"}
+	if strings.Join(seoOut.Data.StaticRoutes, ",") != strings.Join(wantStatic, ",") {
+		t.Fatalf("staticRoutes = %v, want %v", seoOut.Data.StaticRoutes, wantStatic)
+	}
 
 	purgeRes := request(t, hHealthy, http.MethodPost, "/v1/admin/cache/purge", nil, cookiesHealthy["admin"])
 	if purgeRes.Code != http.StatusOK || !strings.Contains(purgeRes.Body.String(), `"purged":true`) || !strings.Contains(purgeRes.Body.String(), `"cacheMode":"redis"`) {
 		t.Fatalf("cache purge healthy = %d %s", purgeRes.Code, purgeRes.Body.String())
+	}
+	purgeLogs := request(t, hHealthy, http.MethodGet, "/v1/admin/logs?action=cache.catalog_purged&limit=5", nil, cookiesHealthy["admin"])
+	var purgeLogOut struct {
+		Data domain.AdminAuditLogList `json:"data"`
+	}
+	_ = json.Unmarshal(purgeLogs.Body.Bytes(), &purgeLogOut)
+	if len(purgeLogOut.Data.Items) == 0 || purgeLogOut.Data.Items[0].RequestID == "" || purgeLogOut.Data.Items[0].IPAddress == "" {
+		t.Fatalf("expected audit metadata requestId and ipAddress on cache purge, got %+v", purgeLogOut.Data.Items)
 	}
 	if healthyCache.all != 1 {
 		t.Fatalf("expected InvalidateAll called once, got %d", healthyCache.all)

@@ -519,7 +519,7 @@ func isValidUserRole(role string) bool {
 
 func isValidFeedbackStatus(status string) bool {
 	switch status {
-	case "new", "triaged", "in_progress", "fixed", "closed":
+	case "new", "triaged", "in_progress", "fixed", "closed", "spam":
 		return true
 	default:
 		return false

@@ -682,8 +682,8 @@ async function main() {
       btn.click();
     })()`);
     await waitFor(
-      () => cdp.eval(`Boolean(document.querySelector('[role="dialog"] select, [data-feedback-panel] select'))`),
-      "feedback update panel"
+      () => cdp.eval(`Boolean(document.querySelector('[role="dialog"] select, [data-feedback-panel] select')) && !document.body.innerText.includes('Đang đồng bộ thông tin chi tiết')`),
+      "feedback update panel ready after detail sync"
     );
 
     // Try submitting fixed with empty resolutionNote -> MUST be blocked cleanly
@@ -734,8 +734,11 @@ async function main() {
       tab?.click();
     })()`);
     await waitFor(
-      () => cdp.eval(`document.body.innerText.includes('Lỗi chính tả chương 3 kiểm thử Wave 3') && document.body.innerText.includes('Đã xử lý')`),
-      "persisted Đã xử lý feedback after reload"
+      () => cdp.eval(`(() => {
+        const row = Array.from(document.querySelectorAll('tr, [data-feedback-row]')).find(r => r.innerText.includes('Lỗi chính tả chương 3 kiểm thử Wave 3'));
+        return Boolean(row && row.innerText.includes('Đã xử lý'));
+      })()`),
+      "persisted Đã xử lý feedback badge on exact target row after reload"
     );
     await shot(cdp, "02-feedback-desktop.png");
     await checkAxeAndOverflow(cdp, "Feedback Desktop 1440", axeCode);
@@ -771,6 +774,11 @@ async function main() {
 
     await filterLogsByAction("user.banned");
     await filterLogsByAction("feedback.updated");
+    const feedbackLogFixed = await cdp.eval(`(() => {
+      const row = Array.from(document.querySelectorAll('tbody tr')).find(r => r.innerText.includes('feedback.updated'));
+      return Boolean(row && row.innerText.includes('fixed'));
+    })()`);
+    assert.equal(feedbackLogFixed, true, "/admin/logs feedback.updated row must record transition to fixed");
     await shot(cdp, "03-logs-desktop.png");
     await checkAxeAndOverflow(cdp, "Logs Desktop 1440", axeCode);
     console.log("   PASS: (3) /admin/logs (user.banned & feedback.updated audit rows, axe)");
@@ -794,10 +802,24 @@ async function main() {
     const analyticsOk = await cdp.eval(`(() => {
       const txt = document.body.innerText;
       const hasAllHealth = ['Postgres', 'Redis', 'Scheduler', 'Storage'].every(k => txt.includes(k));
-      const hasViews = /lượt xem|view|top truyện|theo ngày/i.test(txt);
-      return hasAllHealth && hasViews;
+      const schedulerCard = document.querySelector('article[aria-label="Trạng thái Scheduler"]');
+      const schedulerHasNumbers = Boolean(schedulerCard && /\\d+/.test(schedulerCard.innerText));
+      const topTable = document.querySelector('section[aria-label="Truyện đọc nhiều nhất"] tbody tr');
+      if (!topTable) return { ok: false, reason: 'No top stories row rendered' };
+      const cells = Array.from(topTable.querySelectorAll('td')).map(td => td.innerText.trim());
+      const author = cells[2] || '';
+      const viewsNum = Number((cells[3] || '0').replace(/[^0-9]/g, ''));
+      const chaptersNum = Number((cells[4] || '0').replace(/[^0-9]/g, ''));
+      return {
+        ok: hasAllHealth && schedulerHasNumbers && author !== '' && author !== 'Khuyết danh' && viewsNum > 0 && chaptersNum > 0,
+        hasAllHealth,
+        schedulerHasNumbers,
+        author,
+        viewsNum,
+        chaptersNum,
+      };
     })()`);
-    assert.equal(analyticsOk, true, "/admin/analytics must render all 4 health cards and daily view data");
+    assert.equal(analyticsOk.ok, true, "/admin/analytics verification failed: " + JSON.stringify(analyticsOk));
     await shot(cdp, "04-analytics-desktop.png");
     await checkAxeAndOverflow(cdp, "Analytics Desktop 1440", axeCode);
     console.log("   PASS: (4) /admin/analytics (daily views + 4 real health cards, axe)");
@@ -812,9 +834,11 @@ async function main() {
     );
     const seoOk = await cdp.eval(`(() => {
       const txt = document.body.innerText;
-      return ['/account/', '/admin/', '/history', '/v1/', '/api/'].every(p => txt.includes(p));
+      const hasDisallow = ['/account/', '/admin/', '/history', '/v1/', '/api/'].every(p => txt.includes(p));
+      const hasStatic = ['/', '/truyen/', '/audio/', '/feedback/'].every(p => txt.includes(p));
+      return hasDisallow && hasStatic;
     })()`);
-    assert.equal(seoOk, true, "/admin/operations must display all 5 robots disallow routes");
+    assert.equal(seoOk, true, "/admin/operations must display all 5 disallowed routes and 4 staticRoutes");
 
     // Click Xoá Cache -> confirm via [role="dialog"] AdminDialog -> wait for toast
     await cdp.eval(`(() => {

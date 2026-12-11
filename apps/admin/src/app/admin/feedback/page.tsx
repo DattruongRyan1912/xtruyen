@@ -29,6 +29,7 @@ const FEEDBACK_TABS = [
   { id: "in_progress", label: "Đang xử lý" },
   { id: "fixed", label: "Đã xử lý" },
   { id: "closed", label: "Đã đóng" },
+  { id: "spam", label: "Spam" },
 ] as const;
 
 const FEEDBACK_STATUS_OPTIONS = [
@@ -82,6 +83,8 @@ export default function AdminFeedbackPage() {
   const formNoteId = useId();
 
   const noteRef = useRef<HTMLTextAreaElement>(null);
+  const editingIdRef = useRef<number | null>(null);
+  const formDirtyRef = useRef(false);
 
   const [activeTab, setActiveTab] = useState("");
   const [search, setSearch] = useState("");
@@ -162,6 +165,8 @@ export default function AdminFeedbackPage() {
   }
 
   const openEditModal = async (item: AdminFeedbackItem) => {
+    editingIdRef.current = item.id;
+    formDirtyRef.current = false;
     setEditing(item);
     setFormStatus(item.status || "new");
     setFormPriority(item.priority || "normal");
@@ -173,6 +178,9 @@ export default function AdminFeedbackPage() {
     try {
       setDetailLoading(true);
       const fresh = await getAdminFeedbackDetail(item.id);
+      if (editingIdRef.current !== item.id || formDirtyRef.current) {
+        return;
+      }
       setEditing(fresh);
       setFormStatus(fresh.status || "new");
       setFormPriority(fresh.priority || "normal");
@@ -181,7 +189,9 @@ export default function AdminFeedbackPage() {
     } catch {
       // Keep row data if detail endpoint fails transiently
     } finally {
-      setDetailLoading(false);
+      if (editingIdRef.current === item.id) {
+        setDetailLoading(false);
+      }
     }
   };
 
@@ -591,6 +601,7 @@ export default function AdminFeedbackPage() {
                     value={formStatus}
                     disabled={formBusy}
                     onChange={(event) => {
+                      formDirtyRef.current = true;
                       setFormStatus(event.target.value);
                       if (formError) setFormError(null);
                     }}
@@ -612,7 +623,10 @@ export default function AdminFeedbackPage() {
                     className="select"
                     value={formPriority}
                     disabled={formBusy}
-                    onChange={(event) => setFormPriority(event.target.value)}
+                    onChange={(event) => {
+                      formDirtyRef.current = true;
+                      setFormPriority(event.target.value);
+                    }}
                   >
                     {FEEDBACK_PRIORITIES.map((p) => (
                       <option key={p} value={p}>
@@ -633,7 +647,10 @@ export default function AdminFeedbackPage() {
                     className="input mono"
                     value={formAssignedTo}
                     disabled={formBusy || formClearAssignee}
-                    onChange={(event) => setFormAssignedTo(event.target.value)}
+                    onChange={(event) => {
+                      formDirtyRef.current = true;
+                      setFormAssignedTo(event.target.value);
+                    }}
                     placeholder="Nhập UID nhân sự (vd: 1)..."
                   />
                   <label className="checkbox-item" style={{ marginTop: "0.25rem" }}>
@@ -642,6 +659,7 @@ export default function AdminFeedbackPage() {
                       checked={formClearAssignee}
                       disabled={formBusy}
                       onChange={(event) => {
+                        formDirtyRef.current = true;
                         setFormClearAssignee(event.target.checked);
                         if (event.target.checked) setFormAssignedTo("");
                       }}
@@ -665,6 +683,7 @@ export default function AdminFeedbackPage() {
                     value={formResolutionNote}
                     disabled={formBusy}
                     onChange={(event) => {
+                      formDirtyRef.current = true;
                       setFormResolutionNote(event.target.value);
                       if (formError) setFormError(null);
                     }}

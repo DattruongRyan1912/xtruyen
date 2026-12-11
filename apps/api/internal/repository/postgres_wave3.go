@@ -207,10 +207,11 @@ func (p *Postgres) UpdateAdminUserRole(ctx context.Context, targetID int64, newR
 
 	changesJSON, _ := json.Marshal(map[string]any{"role": map[string]any{"from": currentRole, "to": newRole}})
 	metaJSON, _ := json.Marshal(map[string]any{"reason": strings.TrimSpace(reason)})
+	reqMeta := domain.AuditRequestMetaFromContext(ctx)
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, changes, metadata)
-		VALUES ($1, $2, 'user.role_updated', 'user', $3, $4::jsonb, $5::jsonb)`,
-		actor.ID, actor.Role, strconv.FormatInt(targetID, 10), string(changesJSON), string(metaJSON)); err != nil {
+		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, ip_address, user_agent, request_id, changes, metadata)
+		VALUES ($1, $2, 'user.role_updated', 'user', $3, NULLIF($4, '')::inet, NULLIF($5, ''), NULLIF($6, ''), $7::jsonb, $8::jsonb)`,
+		actor.ID, actor.Role, strconv.FormatInt(targetID, 10), reqMeta.IPAddress, reqMeta.UserAgent, reqMeta.RequestID, string(changesJSON), string(metaJSON)); err != nil {
 		return domain.AdminUserItem{}, fmt.Errorf("audit user role: %w", err)
 	}
 
@@ -268,10 +269,11 @@ func (p *Postgres) BanAdminUser(ctx context.Context, targetID int64, reason stri
 
 	changesJSON, _ := json.Marshal(map[string]any{"status": map[string]any{"from": currentStatus, "to": "banned"}})
 	metaJSON, _ := json.Marshal(map[string]any{"reason": reason, "revokedSessions": revoked})
+	reqMeta := domain.AuditRequestMetaFromContext(ctx)
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, changes, metadata)
-		VALUES ($1, $2, 'user.banned', 'user', $3, $4::jsonb, $5::jsonb)`,
-		actor.ID, actor.Role, strconv.FormatInt(targetID, 10), string(changesJSON), string(metaJSON)); err != nil {
+		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, ip_address, user_agent, request_id, changes, metadata)
+		VALUES ($1, $2, 'user.banned', 'user', $3, NULLIF($4, '')::inet, NULLIF($5, ''), NULLIF($6, ''), $7::jsonb, $8::jsonb)`,
+		actor.ID, actor.Role, strconv.FormatInt(targetID, 10), reqMeta.IPAddress, reqMeta.UserAgent, reqMeta.RequestID, string(changesJSON), string(metaJSON)); err != nil {
 		return domain.AdminBanUserResult{}, fmt.Errorf("audit user ban: %w", err)
 	}
 
@@ -316,10 +318,11 @@ func (p *Postgres) UnbanAdminUser(ctx context.Context, targetID int64, reason st
 
 	changesJSON, _ := json.Marshal(map[string]any{"status": map[string]any{"from": currentStatus, "to": "active"}})
 	metaJSON, _ := json.Marshal(map[string]any{"reason": strings.TrimSpace(reason)})
+	reqMeta := domain.AuditRequestMetaFromContext(ctx)
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, changes, metadata)
-		VALUES ($1, $2, 'user.unbanned', 'user', $3, $4::jsonb, $5::jsonb)`,
-		actor.ID, actor.Role, strconv.FormatInt(targetID, 10), string(changesJSON), string(metaJSON)); err != nil {
+		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, ip_address, user_agent, request_id, changes, metadata)
+		VALUES ($1, $2, 'user.unbanned', 'user', $3, NULLIF($4, '')::inet, NULLIF($5, ''), NULLIF($6, ''), $7::jsonb, $8::jsonb)`,
+		actor.ID, actor.Role, strconv.FormatInt(targetID, 10), reqMeta.IPAddress, reqMeta.UserAgent, reqMeta.RequestID, string(changesJSON), string(metaJSON)); err != nil {
 		return domain.AdminUserItem{}, fmt.Errorf("audit user unban: %w", err)
 	}
 
@@ -365,10 +368,11 @@ func (p *Postgres) RevokeAdminUserSessions(ctx context.Context, targetID int64, 
 	revoked := int(tag.RowsAffected())
 
 	metaJSON, _ := json.Marshal(map[string]any{"reason": strings.TrimSpace(reason), "revokedCount": revoked})
+	reqMeta := domain.AuditRequestMetaFromContext(ctx)
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, metadata)
-		VALUES ($1, $2, 'user.sessions_revoked', 'user', $3, $4::jsonb)`,
-		actor.ID, actor.Role, strconv.FormatInt(targetID, 10), string(metaJSON)); err != nil {
+		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, ip_address, user_agent, request_id, metadata)
+		VALUES ($1, $2, 'user.sessions_revoked', 'user', $3, NULLIF($4, '')::inet, NULLIF($5, ''), NULLIF($6, ''), $7::jsonb)`,
+		actor.ID, actor.Role, strconv.FormatInt(targetID, 10), reqMeta.IPAddress, reqMeta.UserAgent, reqMeta.RequestID, string(metaJSON)); err != nil {
 		return 0, fmt.Errorf("audit revoke sessions: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -643,10 +647,11 @@ func (p *Postgres) UpdateAdminFeedback(ctx context.Context, id int64, input doma
 	}
 
 	changesJSON, _ := json.Marshal(changes)
+	reqMeta := domain.AuditRequestMetaFromContext(ctx)
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, changes)
-		VALUES ($1, $2, 'feedback.updated', 'feedback', $3, $4::jsonb)`,
-		actor.ID, actor.Role, strconv.FormatInt(id, 10), string(changesJSON)); err != nil {
+		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, ip_address, user_agent, request_id, changes)
+		VALUES ($1, $2, 'feedback.updated', 'feedback', $3, NULLIF($4, '')::inet, NULLIF($5, ''), NULLIF($6, ''), $7::jsonb)`,
+		actor.ID, actor.Role, strconv.FormatInt(id, 10), reqMeta.IPAddress, reqMeta.UserAgent, reqMeta.RequestID, string(changesJSON)); err != nil {
 		return domain.AdminFeedbackItem{}, fmt.Errorf("audit feedback update: %w", err)
 	}
 
@@ -787,10 +792,11 @@ func (p *Postgres) RecordAdminAuditLog(ctx context.Context, actorID *int64, acto
 			metaJSON = encoded
 		}
 	}
+	reqMeta := domain.AuditRequestMetaFromContext(ctx)
 	_, err := p.pool.Exec(ctx, `
-		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, metadata)
-		VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6::jsonb)`,
-		nullActor(actorID), actorRole, action, resourceType, resourceID, string(metaJSON))
+		INSERT INTO audit_logs (actor_user_id, actor_role, action, resource_type, resource_id, ip_address, user_agent, request_id, metadata)
+		VALUES ($1, NULLIF($2, ''), $3, $4, $5, NULLIF($6, '')::inet, NULLIF($7, ''), NULLIF($8, ''), $9::jsonb)`,
+		nullActor(actorID), actorRole, action, resourceType, resourceID, reqMeta.IPAddress, reqMeta.UserAgent, reqMeta.RequestID, string(metaJSON))
 	return err
 }
 
@@ -879,14 +885,19 @@ func (p *Postgres) GetAdminAnalyticsOverview(ctx context.Context, days int) (dom
 
 	topStories := make([]domain.AdminTopStoryStat, 0)
 	topRows, err := p.pool.Query(ctx, `
-		SELECT s.id, s.slug, s.title, s.status, s.visibility,
+		SELECT s.id, s.slug, s.title, COALESCE(a.name, '') AS author,
+		       s.status, s.visibility,
 		       COALESCE(SUM(svd.view_count), 0)::bigint AS period_views,
-		       s.view_count
+		       s.view_count,
+		       (SELECT COUNT(*)::bigint FROM chapters c WHERE c.story_id = s.id AND c.deleted_at IS NULL) AS total_chapters,
+		       COALESCE(s.rating_average::double precision, 0) AS rating_average,
+		       s.has_audio
 		FROM stories s
+		LEFT JOIN authors a ON a.id = s.author_id
 		LEFT JOIN story_view_daily svd
 		       ON svd.story_id = s.id AND svd.view_date BETWEEN $1::date AND $2::date
 		WHERE s.deleted_at IS NULL
-		GROUP BY s.id, s.slug, s.title, s.status, s.visibility, s.view_count
+		GROUP BY s.id, s.slug, s.title, a.name, s.status, s.visibility, s.view_count, s.rating_average, s.has_audio
 		ORDER BY period_views DESC, s.view_count DESC, s.id ASC
 		LIMIT 10`, fromDate, toDate)
 	if err != nil {
@@ -896,10 +907,16 @@ func (p *Postgres) GetAdminAnalyticsOverview(ctx context.Context, days int) (dom
 	for topRows.Next() {
 		var id int64
 		var item domain.AdminTopStoryStat
-		if err := topRows.Scan(&id, &item.Slug, &item.Title, &item.Status, &item.Visibility, &item.PeriodViews, &item.TotalViews); err != nil {
+		if err := topRows.Scan(
+			&id, &item.Slug, &item.Title, &item.Author,
+			&item.Status, &item.Visibility,
+			&item.PeriodViews, &item.TotalViews,
+			&item.TotalChapters, &item.RatingAverage, &item.HasAudio,
+		); err != nil {
 			return domain.AdminAnalyticsOverview{}, err
 		}
 		item.ID = strconv.FormatInt(id, 10)
+		item.ViewCount = item.TotalViews
 		topStories = append(topStories, item)
 	}
 	if err := topRows.Err(); err != nil {
@@ -1029,6 +1046,7 @@ func (p *Postgres) GetAdminAnalyticsOverview(ctx context.Context, days int) (dom
 			Scheduler: domain.AdminSchedulerHealth{
 				Status:            schedStatus,
 				DueChapters:       dueChapters,
+				ScheduledDueCount: dueChapters,
 				ScheduledChapters: scheduledChapters,
 			},
 		},
@@ -1063,7 +1081,7 @@ func (p *Postgres) GetAdminSEOOps(ctx context.Context) (domain.AdminSEOOpsSnapsh
 		return domain.AdminSEOOpsSnapshot{}, fmt.Errorf("count due scheduled chapters: %w", err)
 	}
 
-	staticRoutes := []string{"/", "/stories", "/search", "/rankings"}
+	staticRoutes := []string{"/", "/truyen/", "/audio/", "/feedback/"}
 	disallowedRoutes := []string{"/account/", "/admin/", "/history", "/v1/", "/api/"}
 	return domain.AdminSEOOpsSnapshot{
 		PublicStories:        publicStories,
