@@ -685,7 +685,10 @@ async function main() {
       `agy-translate-sync pull --story ${importedSlug} returned items from other stories`
     );
 
-    const translatedPayload = pulledJson.items.map((item) => ({
+    // Push only chuong-2 via AGY CLI so chuong-1 remains in 'draft' to test draft-approve UI guard + Lưu nháp/Gửi duyệt buttons
+    const chuong2Items = pulledJson.items.filter((item) => item.chapterSlug === "chuong-2");
+    assert.ok(chuong2Items.length >= 1, "Expected chuong-2 in pulled pending items");
+    const translatedPayload = chuong2Items.map((item) => ({
       storySlug: item.storySlug,
       chapterSlug: item.chapterSlug,
       language: item.language || "th",
