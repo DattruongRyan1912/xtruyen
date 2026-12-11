@@ -1,24 +1,32 @@
-name: CI
+name: CI & VPS Deploy
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   api:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/api
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
-      - run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: go test ./...
+          cache-dependency-path: apps/api/go.sum
+      - name: Check API formatting, vet & tests (-race)
+        working-directory: apps/api
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -count=1 -race ./...
+      - name: Check Worker formatting, vet & tests (-race)
+        working-directory: apps/worker
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -count=1 -race ./...
 
   api-integration:
     runs-on: ubuntu-latest
@@ -47,12 +55,25 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
-      - run: go run ./cmd/api & api_pid=$!; for i in $(seq 1 30); do curl --fail http://127.0.0.1:8080/healthz && break; sleep 1; done; curl --fail 'http://127.0.0.1:8080/v1/stories?pageSize=50' | grep -q 'duong-den-cau-chuyen'; kill "$api_pid"
+          cache-dependency-path: apps/api/go.sum
+      - run: |
+          go run ./cmd/api &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl --fail -sS http://127.0.0.1:8080/readyz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail -sS http://127.0.0.1:8080/readyz
+          curl --fail -sS 'http://127.0.0.1:8080/v1/stories?pageSize=50' | grep -q 'duong-den-cau-chuyen'
         env:
           DATABASE_URL: postgres://xtruyen:xtruyen_dev@127.0.0.1:5432/xtruyen?sslmode=disable
           REDIS_URL: redis://127.0.0.1:6379/0
           HTTP_ADDR: :8080
-          CORS_ORIGIN: http://localhost:3000
+          MIGRATIONS_DIR: ./migrations
+          CORS_ORIGIN: http://localhost:6300,http://localhost:6301
           SEED_SYNTHETIC: "true"
 
   web:
@@ -69,5 +90,120 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint:web
       - run: pnpm typecheck:web
+      - run: pnpm test:web
       - run: pnpm build:web
       - run: pnpm check:openapi
+
+  admin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.14.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint:admin
+      - run: pnpm typecheck:admin
+      - run: pnpm test:admin
+      - run: pnpm build:admin
+
+  compose-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f deploy/compose.yaml --env-file deploy/.env.example config >/dev/null
+
+  deploy-vps:
+    name: Deploy to VPS
+    needs: [api, api-integration, web, admin, compose-check]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: novellathai-vps-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure SSH key and host trust
+        shell: bash
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/novellathai_deploy
+          chmod 600 ~/.ssh/novellathai_deploy
+          printf '%s\n' "${{ secrets.VPS_HOST_KEY }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Sync workspace to VPS (preserving deploy/.env & runtime data)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          command -v rsync >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y rsync)
+          rsync -az --delete \
+            -e "ssh -p ${VPS_PORT} -i ~/.ssh/novellathai_deploy -o BatchMode=yes -o StrictHostKeyChecking=yes" \
+            --exclude '.git/' \
+            --exclude '.env' \
+            --exclude 'deploy/.env' \
+            --exclude 'node_modules/' \
+            --exclude 'apps/*/node_modules/' \
+            --exclude '.next/' \
+            --exclude 'apps/*/.next/' \
+            --exclude 'apps/*/.next-dev/' \
+            --exclude 'data/' \
+            --exclude 'bin/' \
+            --exclude '*.png' \
+            --exclude 'docs/status/' \
+            --exclude '.playwright-mcp/' \
+            --exclude 'ui-snapshots/' \
+            ./ "${VPS_USER}@${VPS_HOST}:/home/ryan/xtruyen/"
+
+      - name: Backup DB, build & restart Docker Compose stack, and verify health
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          ssh -p "${VPS_PORT}" -i ~/.ssh/novellathai_deploy -o BatchMode=yes -o StrictHostKeyChecking=yes "${VPS_USER}@${VPS_HOST}" "RUN_ID='${RUN_ID}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /home/ryan/xtruyen
+
+          if [ ! -f deploy/.env ]; then
+            echo "ERROR: deploy/.env is missing on VPS" >&2
+            exit 1
+          fi
+
+          mkdir -p /home/ryan/xtruyen-backups
+          if sudo docker ps --format "{{.Names}}" | grep -qx "xtruyen-postgres-1"; then
+            BACKUP_FILE="/home/ryan/xtruyen-backups/pre-deploy-${RUN_ID}.dump"
+            sudo docker exec xtruyen-postgres-1 pg_dump -U xtruyen -Fc xtruyen > "$BACKUP_FILE"
+            echo "Backup created: $BACKUP_FILE ($(du -h "$BACKUP_FILE" | cut -f1))"
+            ls -1t /home/ryan/xtruyen-backups/pre-deploy-*.dump 2>/dev/null | tail -n +6 | xargs -r rm -f
+          fi
+
+          sudo docker compose -f deploy/compose.yaml --env-file deploy/.env build --pull api web admin
+          sudo docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --remove-orphans
+
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:18111/readyz >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:18110/ >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:18112/login >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+
+          curl -fsS http://127.0.0.1:18111/readyz && echo ""
+          STORIES_JSON=$(curl -fsS "http://127.0.0.1:18111/v1/stories?pageSize=1")
+          echo "Live API stories check: $STORIES_JSON"
+          curl -fsSI http://127.0.0.1:18110/ | head -n 5
+          curl -fsSI http://127.0.0.1:18112/login | head -n 5
+          sudo docker ps --filter "name=xtruyen-" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+          sudo docker image prune -f >/dev/null 2>&1 || true
+          REMOTE
