@@ -121,6 +121,23 @@ export function AmbientBackdrop() {
     <div className="ambient-backdrop" aria-hidden="true">
       <div className="ambient-wash ambient-wash-top" />
       <div className="ambient-wash ambient-wash-right" />
+      <div className="ambient-pattern" />
+      <div className="ambient-filigree">
+        <svg className="ambient-filigree-mark ambient-filigree-tr" viewBox="0 0 240 240" fill="none">
+          <circle cx="120" cy="120" r="96" stroke="currentColor" strokeWidth="1" strokeDasharray="3 5" />
+          <circle cx="120" cy="120" r="68" stroke="currentColor" strokeWidth="0.9" />
+          <path d="M120 24 L138 102 L216 120 L138 138 L120 216 L102 138 L24 120 L102 102 Z" stroke="currentColor" strokeWidth="0.9" />
+          <path d="M120 62 C132 94 146 108 178 120 C146 132 132 146 120 178 C108 146 94 132 62 120 C94 108 108 94 120 62 Z" stroke="currentColor" strokeWidth="0.9" />
+          <circle cx="120" cy="120" r="8" stroke="currentColor" strokeWidth="1" />
+        </svg>
+        <svg className="ambient-filigree-mark ambient-filigree-bl" viewBox="0 0 240 240" fill="none">
+          <circle cx="120" cy="120" r="96" stroke="currentColor" strokeWidth="1" strokeDasharray="3 5" />
+          <circle cx="120" cy="120" r="68" stroke="currentColor" strokeWidth="0.9" />
+          <path d="M120 24 L138 102 L216 120 L138 138 L120 216 L102 138 L24 120 L102 102 Z" stroke="currentColor" strokeWidth="0.9" />
+          <path d="M120 62 C132 94 146 108 178 120 C146 132 132 146 120 178 C108 146 94 132 62 120 C94 108 108 94 120 62 Z" stroke="currentColor" strokeWidth="0.9" />
+          <circle cx="120" cy="120" r="8" stroke="currentColor" strokeWidth="1" />
+        </svg>
+      </div>
       <div className="ambient-grain" />
       <div className="ambient-guides">
         <span className="ambient-guide-tick ambient-guide-tick-left" />

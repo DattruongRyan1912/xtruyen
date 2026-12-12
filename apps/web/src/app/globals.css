@@ -2728,44 +2728,44 @@ main,
 }
 
 :root[data-backdrop-tone="ink"] {
-  --backdrop-a: rgba(53, 64, 74, 0.06);
-  --backdrop-b: rgba(100, 116, 139, 0.045);
-  --lamp-tint: rgba(71, 85, 105, 0.06);
+  --backdrop-a: rgba(53, 64, 74, 0.085);
+  --backdrop-b: rgba(100, 116, 139, 0.065);
+  --lamp-tint: rgba(71, 85, 105, 0.075);
 }
 :root[data-backdrop-tone="crimson"] {
-  --backdrop-a: rgba(155, 44, 56, 0.06);
-  --backdrop-b: rgba(164, 94, 26, 0.045);
-  --lamp-tint: rgba(155, 44, 56, 0.06);
+  --backdrop-a: rgba(155, 44, 56, 0.09);
+  --backdrop-b: rgba(164, 94, 26, 0.065);
+  --lamp-tint: rgba(155, 44, 56, 0.085);
 }
 :root[data-backdrop-tone="jade"] {
-  --backdrop-a: rgba(31, 111, 80, 0.06);
-  --backdrop-b: rgba(114, 94, 65, 0.04);
-  --lamp-tint: rgba(31, 111, 80, 0.06);
+  --backdrop-a: rgba(31, 111, 80, 0.085);
+  --backdrop-b: rgba(114, 94, 65, 0.06);
+  --lamp-tint: rgba(31, 111, 80, 0.08);
 }
 :root[data-backdrop-tone="amber"] {
-  --backdrop-a: rgba(164, 94, 26, 0.065);
-  --backdrop-b: rgba(155, 44, 56, 0.04);
-  --lamp-tint: rgba(164, 94, 26, 0.065);
+  --backdrop-a: rgba(164, 94, 26, 0.09);
+  --backdrop-b: rgba(155, 44, 56, 0.06);
+  --lamp-tint: rgba(164, 94, 26, 0.085);
 }
 :root[data-backdrop-tone="indigo"] {
-  --backdrop-a: rgba(58, 90, 140, 0.06);
-  --backdrop-b: rgba(104, 75, 97, 0.045);
-  --lamp-tint: rgba(58, 90, 140, 0.06);
+  --backdrop-a: rgba(58, 90, 140, 0.09);
+  --backdrop-b: rgba(104, 75, 97, 0.065);
+  --lamp-tint: rgba(58, 90, 140, 0.085);
 }
 :root[data-backdrop-tone="plum"] {
-  --backdrop-a: rgba(104, 75, 97, 0.06);
-  --backdrop-b: rgba(155, 44, 56, 0.04);
-  --lamp-tint: rgba(104, 75, 97, 0.06);
+  --backdrop-a: rgba(104, 75, 97, 0.09);
+  --backdrop-b: rgba(155, 44, 56, 0.06);
+  --lamp-tint: rgba(104, 75, 97, 0.085);
 }
 :root[data-backdrop-tone="terracotta"] {
-  --backdrop-a: rgba(152, 80, 71, 0.065);
-  --backdrop-b: rgba(164, 94, 26, 0.045);
-  --lamp-tint: rgba(152, 80, 71, 0.065);
+  --backdrop-a: rgba(152, 80, 71, 0.09);
+  --backdrop-b: rgba(164, 94, 26, 0.065);
+  --lamp-tint: rgba(152, 80, 71, 0.085);
 }
 :root[data-backdrop-tone="bronze"] {
-  --backdrop-a: rgba(114, 94, 65, 0.065);
-  --backdrop-b: rgba(164, 94, 26, 0.045);
-  --lamp-tint: rgba(114, 94, 65, 0.065);
+  --backdrop-a: rgba(114, 94, 65, 0.085);
+  --backdrop-b: rgba(164, 94, 26, 0.065);
+  --lamp-tint: rgba(114, 94, 65, 0.085);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -2884,6 +2884,63 @@ main,
   height: min(52vh, 480px);
   background-color: var(--backdrop-b);
   mask-image: radial-gradient(ellipse at 68% 65%, #000 0%, rgba(0, 0, 0, 0.4) 44%, transparent 74%);
+}
+
+.ambient-pattern {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.065;
+  background-color: color-mix(in srgb, var(--accent) 52%, var(--muted));
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath d='M48 6 L90 48 L48 90 L6 48 Z' fill='none' stroke='%23000' stroke-width='0.9'/%3E%3Cpath d='M48 26 C53 38 58 43 70 48 C58 53 53 58 48 70 C43 58 38 53 26 48 C38 43 43 38 48 26 Z' fill='none' stroke='%23000' stroke-width='0.95'/%3E%3Ccircle cx='48' cy='48' r='2.4' fill='%23000'/%3E%3Ccircle cx='0' cy='0' r='2' fill='%23000'/%3E%3Ccircle cx='96' cy='0' r='2' fill='%23000'/%3E%3Ccircle cx='0' cy='96' r='2' fill='%23000'/%3E%3Ccircle cx='96' cy='96' r='2' fill='%23000'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath d='M48 6 L90 48 L48 90 L6 48 Z' fill='none' stroke='%23000' stroke-width='0.9'/%3E%3Cpath d='M48 26 C53 38 58 43 70 48 C58 53 53 58 48 70 C43 58 38 53 26 48 C38 43 43 38 48 26 Z' fill='none' stroke='%23000' stroke-width='0.95'/%3E%3Ccircle cx='48' cy='48' r='2.4' fill='%23000'/%3E%3Ccircle cx='0' cy='0' r='2' fill='%23000'/%3E%3Ccircle cx='96' cy='0' r='2' fill='%23000'/%3E%3Ccircle cx='0' cy='96' r='2' fill='%23000'/%3E%3Ccircle cx='96' cy='96' r='2' fill='%23000'/%3E%3C/svg%3E");
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  -webkit-mask-size: 96px 96px;
+  mask-size: 96px 96px;
+}
+
+:root[data-theme="dark"] .ambient-pattern {
+  opacity: 0.052;
+}
+
+.ambient-filigree {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--accent);
+  opacity: 0.095;
+}
+
+:root[data-theme="dark"] .ambient-filigree {
+  opacity: 0.085;
+}
+
+.ambient-filigree-mark {
+  position: absolute;
+  width: clamp(190px, 22vw, 310px);
+  height: clamp(190px, 22vw, 310px);
+}
+
+.ambient-filigree-tr {
+  top: -54px;
+  right: -54px;
+}
+
+.ambient-filigree-bl {
+  bottom: -64px;
+  left: -64px;
+}
+
+@media (max-width: 768px) {
+  .ambient-pattern {
+    opacity: 0.048;
+  }
+
+  .ambient-filigree-mark {
+    width: 150px;
+    height: 150px;
+  }
 }
 
 .ambient-grain {
